@@ -90,3 +90,63 @@ func TestImportAccountsAndSessionSig(t *testing.T) {
 		t.Fatalf("empty password upsert should preserve password: %v %+v", err, acc)
 	}
 }
+
+func TestDefaultServers21AndUpgradeLegacy14(t *testing.T) {
+	defs := DefaultServers()
+	if len(defs) != 21 {
+		t.Fatalf("expected 21 official servers, got %d", len(defs))
+	}
+	wantPorts := map[string]int{
+		"sv13": 14446, "sv14": 18001, "sv15": 14445,
+		"super1": 14446, "super2": 17001, "super3": 17001,
+		"vip2": 18001, "u1": 14445, "naga": 14446,
+	}
+	byID := make(map[string]model.ServerConfig, len(defs))
+	for _, s := range defs {
+		byID[s.ID] = s
+	}
+	for id, port := range wantPorts {
+		got, ok := byID[id]
+		if !ok || got.Port != port {
+			t.Fatalf("server %s expected port %d, got ok=%v %+v", id, port, ok, got)
+		}
+	}
+
+	aliases := map[string]string{
+		"15": "sv15", "Vũ trụ 15": "sv15", "super 1": "super1", "sp2": "super2",
+		"s3": "super3", "VIP 2": "vip2", "Universe 1": "u1", "Naga": "naga",
+	}
+	for raw, want := range aliases {
+		if got := NormalizeServerID(raw); got != want {
+			t.Fatalf("NormalizeServerID(%q) = %q, want %q", raw, got, want)
+		}
+	}
+
+	// Giả lập file servers.json cũ bản v2.5.0 (chỉ có 14 sv, sai cổng sv13/sv14 + 1 server tùy chỉnh)
+	dir := t.TempDir()
+	legacy := []model.ServerConfig{
+		{ID: "sv1", Name: "Vũ trụ 1", Host: "dragon1.teamobi.com", Port: 14445},
+		{ID: "sv13", Name: "Vũ trụ 13", Host: "dragon13.teamobi.com", Port: 14445},
+		{ID: "sv14", Name: "Vũ trụ 14", Host: "dragon14.teamobi.com", Port: 14445},
+		{ID: "custom1", Name: "Lậu Test", Host: "127.0.0.1", Port: 14445},
+	}
+	if err := writeJSONAtomic(filepath.Join(dir, "servers.json"), legacy); err != nil {
+		t.Fatalf("seed legacy servers.json: %v", err)
+	}
+	st, err := New(dir)
+	if err != nil {
+		t.Fatalf("New store migrate failed: %v", err)
+	}
+	gotSvs := st.GetServers()
+	if len(gotSvs) != 22 {
+		t.Fatalf("expected 21 official + 1 custom = 22 servers after migration, got %d", len(gotSvs))
+	}
+	sv13, ok13 := st.GetServerByID("sv13")
+	sv14, ok14 := st.GetServerByID("sv14")
+	sp2, okSp2 := st.GetServerByID("super 2")
+	naga, okNaga := st.GetServerByID("naga")
+	cust, okCust := st.GetServerByID("custom1")
+	if !ok13 || sv13.Port != 14446 || !ok14 || sv14.Port != 18001 || !okSp2 || sp2.Port != 17001 || !okNaga || naga.Port != 14446 || !okCust || cust.Host != "127.0.0.1" {
+		t.Fatalf("migrated server lookup mismatch: sv13=%+v sv14=%+v sp2=%+v naga=%+v cust=%+v", sv13, sv14, sp2, naga, cust)
+	}
+}

@@ -34,6 +34,7 @@ window.TAB_ACCOUNTS = {
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button class="btn btn-sm btn-primary" onclick="MODALS.openAccountModal()">+ Thêm Acc</button>
           <button class="btn btn-sm" onclick="MODALS.openImportModal()">📥 Nhập Nhiều</button>
+          <button class="btn btn-sm" onclick="MODALS.openServersModal()">🌐 Server (${(APP_STATE.snapshot.servers || []).length})</button>
           <button class="btn btn-sm" onclick="TAB_ACCOUNTS.startSelected(false)">👁 Chạy Chọn</button>
           <button class="btn btn-sm" onclick="TAB_ACCOUNTS.startSelected(true)">👻 Ẩn Chọn</button>
           <button class="btn btn-sm" onclick="TAB_ACCOUNTS.stopSelected()">⏹ Dừng Chọn</button>

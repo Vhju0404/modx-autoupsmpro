@@ -55,6 +55,8 @@ func (s *Store) LoadAll() error {
 	if err := readJSON(filepath.Join(s.dataDir, "servers.json"), &s.Servers); err != nil || len(s.Servers) == 0 {
 		s.Servers = DefaultServers()
 		_ = writeJSONAtomic(filepath.Join(s.dataDir, "servers.json"), s.Servers)
+	} else if s.syncOfficialServersLocked() {
+		_ = writeJSONAtomic(filepath.Join(s.dataDir, "servers.json"), s.Servers)
 	}
 	if err := readJSON(filepath.Join(s.dataDir, "proxies.json"), &s.Proxies); err != nil {
 		s.Proxies = []model.ProxyItem{}
@@ -119,6 +121,41 @@ func (s *Store) GetServers() []model.ServerConfig {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return append([]model.ServerConfig(nil), s.Servers...)
+}
+
+// syncOfficialServersLocked tự bổ sung đủ 21 server TeaMobi v250 và vá cổng cũ (sv13/sv14) mà vẫn giữ server tùy chỉnh.
+func (s *Store) syncOfficialServersLocked() bool {
+	defs := DefaultServers()
+	defByID := make(map[string]model.ServerConfig, len(defs))
+	for _, d := range defs {
+		defByID[strings.ToLower(d.ID)] = d
+	}
+	dirty := false
+	seen := make(map[string]bool, len(s.Servers)+len(defs))
+	for i := range s.Servers {
+		key := strings.ToLower(strings.TrimSpace(s.Servers[i].ID))
+		seen[key] = true
+		if d, ok := defByID[key]; ok {
+			if strings.TrimSpace(s.Servers[i].Host) == "" {
+				s.Servers[i].Host = d.Host
+				s.Servers[i].Port = d.Port
+				dirty = true
+			} else if strings.EqualFold(s.Servers[i].Host, d.Host) && s.Servers[i].Port == 14445 && d.Port != 14445 {
+				// Vá cổng mặc định cũ 14445 của sv13 (14446) và sv14 (18001) từ bản v2.5.0
+				s.Servers[i].Port = d.Port
+				dirty = true
+			}
+		}
+	}
+	for _, d := range defs {
+		key := strings.ToLower(d.ID)
+		if !seen[key] {
+			s.Servers = append(s.Servers, d)
+			seen[key] = true
+			dirty = true
+		}
+	}
+	return dirty
 }
 
 func (s *Store) GetServerByID(id string) (model.ServerConfig, bool) {

@@ -7,7 +7,7 @@ import (
 	"auto-up-sm-pro/internal/model"
 )
 
-// DefaultServers danh sách máy chủ NRO chính thức (TeaMobi v250).
+// DefaultServers danh sách đủ 21 máy chủ NRO chính thức (TeaMobi v250 theo NRlink2).
 func DefaultServers() []model.ServerConfig {
 	return []model.ServerConfig{
 		{ID: "sv1", Name: "Vũ trụ 1", Host: "dragon1.teamobi.com", Port: 14445},
@@ -22,19 +22,41 @@ func DefaultServers() []model.ServerConfig {
 		{ID: "sv10", Name: "Vũ trụ 10", Host: "dragon10.teamobi.com", Port: 14445},
 		{ID: "sv11", Name: "Vũ trụ 11", Host: "dragon11.teamobi.com", Port: 14445},
 		{ID: "sv12", Name: "Vũ trụ 12", Host: "dragon12.teamobi.com", Port: 14445},
-		{ID: "sv13", Name: "Vũ trụ 13", Host: "dragon13.teamobi.com", Port: 14445},
-		{ID: "sv14", Name: "Vũ trụ 14", Host: "dragon14.teamobi.com", Port: 14445},
+		{ID: "sv13", Name: "Vũ trụ 13", Host: "dragon13.teamobi.com", Port: 14446},
+		{ID: "sv14", Name: "Vũ trụ 14", Host: "dragon14.teamobi.com", Port: 18001},
+		{ID: "sv15", Name: "Vũ trụ 15", Host: "dragon15.teamobi.com", Port: 14445},
+		{ID: "super1", Name: "Super 1", Host: "dragon11.teamobi.com", Port: 14446},
+		{ID: "super2", Name: "Super 2", Host: "dragonsuper.teamobi.com", Port: 17001},
+		{ID: "super3", Name: "Super 3", Host: "dragonsuper3.teamobi.com", Port: 17001},
+		{ID: "vip2", Name: "VIP 2", Host: "dragon11.teamobi.com", Port: 18001},
+		{ID: "u1", Name: "Universe 1", Host: "dragon.indonaga.com", Port: 14445},
+		{ID: "naga", Name: "Naga", Host: "dragon.indonaga.com", Port: 14446},
 	}
 }
 
 func NormalizeServerID(raw string) string {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	s = strings.ReplaceAll(s, " ", "")
+	s = strings.ReplaceAll(s, "-", "")
+	s = strings.ReplaceAll(s, "_", "")
 	s = strings.ReplaceAll(s, "vutru", "sv")
 	s = strings.ReplaceAll(s, "vũtrụ", "sv")
 	s = strings.ReplaceAll(s, "server", "sv")
-	if s == "" {
+	switch s {
+	case "":
 		return "sv1"
+	case "super1", "sp1", "s1":
+		return "super1"
+	case "super2", "sp2", "s2":
+		return "super2"
+	case "super3", "sp3", "s3":
+		return "super3"
+	case "vip2":
+		return "vip2"
+	case "u1", "uni1", "universe1":
+		return "u1"
+	case "naga", "indonaga":
+		return "naga"
 	}
 	if strings.HasPrefix(s, "sv") {
 		return s

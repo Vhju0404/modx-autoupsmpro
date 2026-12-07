@@ -93,8 +93,15 @@ impl ServerEndpoint {
             "sv10" => ("dragon10.teamobi.com", 14445),
             "sv11" => ("dragon11.teamobi.com", 14445),
             "sv12" => ("dragon12.teamobi.com", 14445),
-            "sv13" => ("dragon13.teamobi.com", 14445),
-            "sv14" => ("dragon14.teamobi.com", 14445),
+            "sv13" => ("dragon13.teamobi.com", 14446),
+            "sv14" => ("dragon14.teamobi.com", 18001),
+            "sv15" => ("dragon15.teamobi.com", 14445),
+            "super1" => ("dragon11.teamobi.com", 14446),
+            "super2" => ("dragonsuper.teamobi.com", 17001),
+            "super3" => ("dragonsuper3.teamobi.com", 17001),
+            "vip2" => ("dragon11.teamobi.com", 18001),
+            "u1" => ("dragon.indonaga.com", 14445),
+            "naga" => ("dragon.indonaga.com", 14446),
             _ => ("dragon1.teamobi.com", 14445),
         };
         Self { host: host.to_string(), port }

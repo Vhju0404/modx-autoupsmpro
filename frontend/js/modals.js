@@ -95,7 +95,7 @@ window.MODALS = {
         </div>
         <div class="form-field">
           <label>Danh sách (mỗi dòng 1 acc: <code>user|pass</code> hoặc <code>user|pass|sv1|proxy</code>)</label>
-          <textarea id="mImpTxt" rows="9" placeholder="acc1@gmail.com|matkhau1|sv1&#10;acc2@gmail.com|matkhau2|sv2"></textarea>
+          <textarea id="mImpTxt" rows="9" placeholder="acc1@gmail.com|matkhau1|sv15&#10;acc2@gmail.com|matkhau2|super1&#10;acc3@gmail.com|matkhau3|vip2"></textarea>
         </div>
       </div>
       <div class="modal-footer">
@@ -172,6 +172,83 @@ window.MODALS = {
         auto_arrange_windows: document.getElementById("mAutoArr").checked
       });
       if (ok) MODALS.close();
+    };
+  },
+
+  openServersModal() {
+    const svs = (APP_STATE.snapshot.servers || []).map((s) => ({ ...s }));
+    const renderRows = () => svs.map((s, idx) => `
+      <tr>
+        <td class="mono">${FMT.esc(s.id)}</td>
+        <td>${FMT.esc(s.name)}</td>
+        <td class="mono">${FMT.esc(s.host)}:${s.port}</td>
+        <td><button class="btn-xs danger" onclick="MODALS._delSv(${idx})">✕</button></td>
+      </tr>`).join("");
+
+    this._svDraft = svs;
+    this._delSv = (idx) => {
+      this._svDraft.splice(idx, 1);
+      const tb = document.getElementById("mSvBody");
+      if (tb) tb.innerHTML = renderRows();
+    };
+
+    this.open(`
+      <div class="modal-header">
+        <strong>🌐 Danh Sách Máy Chủ (21 Cụm TeaMobi + Tùy Chỉnh)</strong>
+        <button class="btn btn-sm" onclick="MODALS.close()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid" style="margin-bottom:10px">
+          <div class="form-field"><label>Mã SV</label><input id="mSvId" placeholder="custom1" /></div>
+          <div class="form-field"><label>Tên hiển thị</label><input id="mSvName" placeholder="Server Riêng" /></div>
+          <div class="form-field"><label>Host / IP</label><input id="mSvHost" placeholder="127.0.0.1" /></div>
+          <div class="form-field"><label>Port</label><input id="mSvPort" type="number" value="14445" /></div>
+        </div>
+        <div style="display:flex;gap:6px;margin-bottom:10px">
+          <button class="btn btn-sm btn-primary" id="mSvAddBtn">+ Thêm Server</button>
+          <button class="btn btn-sm" id="mSvResetBtn">↺ Khôi Phục Đủ 21 SV Mặc Định</button>
+        </div>
+        <div style="max-height:260px;overflow-y:auto;border:1px solid var(--border);border-radius:6px">
+          <table class="data-table">
+            <thead><tr><th>ID</th><th>Tên</th><th>Host:Port</th><th></th></tr></thead>
+            <tbody id="mSvBody">${renderRows()}</tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" onclick="MODALS.close()">Đóng</button>
+        <button class="btn btn-primary" id="mSvSaveBtn">💾 Lưu Danh Sách Server</button>
+      </div>
+    `);
+
+    document.getElementById("mSvAddBtn").onclick = () => {
+      const id = document.getElementById("mSvId").value.trim().toLowerCase();
+      const name = document.getElementById("mSvName").value.trim() || id;
+      const host = document.getElementById("mSvHost").value.trim();
+      const port = parseInt(document.getElementById("mSvPort").value, 10) || 14445;
+      if (!id || !host) return FMT.toast("Nhập đủ Mã SV và Host/IP", "warn");
+      const exist = this._svDraft.findIndex((x) => x.id.toLowerCase() === id);
+      if (exist >= 0) this._svDraft[exist] = { id, name, host, port };
+      else this._svDraft.push({ id, name, host, port });
+      document.getElementById("mSvId").value = "";
+      document.getElementById("mSvName").value = "";
+      document.getElementById("mSvHost").value = "";
+      const tb = document.getElementById("mSvBody");
+      if (tb) tb.innerHTML = renderRows();
+    };
+    document.getElementById("mSvResetBtn").onclick = async () => {
+      try {
+        await API.saveServers([]);
+        MODALS.close();
+        FMT.toast("Đã khôi phục đủ 21 máy chủ TeaMobi!", "success");
+      } catch (e) { FMT.toast(e.message, "error"); }
+    };
+    document.getElementById("mSvSaveBtn").onclick = async () => {
+      try {
+        await API.saveServers(this._svDraft);
+        MODALS.close();
+        FMT.toast(`Đã lưu ${this._svDraft.length} máy chủ!`, "success");
+      } catch (e) { FMT.toast(e.message, "error"); }
     };
   }
 };
