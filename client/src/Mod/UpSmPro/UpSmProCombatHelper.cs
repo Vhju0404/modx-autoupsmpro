@@ -21,13 +21,17 @@ namespace Mod.UpSmPro
         public static readonly HashSet<int> SlowExtraCdSkillIds = new HashSet<int> { 7, 18, 20, 22, 23 };
 
         /// <summary>Hàm thuần tính hồi chiêu khớp Mod PC AutoCombatModule.GetSkillCooldown (test được bằng DST).</summary>
-        public static long ComputeSkillCooldownMs(int skillTemplateId, int baseCooldownMs, string paceMode)
+        public static long ComputeSkillCooldownMs(int skillTemplateId, int baseCooldownMs, string paceMode, UpSmProAutoTuner tuner = null)
         {
+            if (tuner != null)
+                return tuner.ComputeCooldownMs(skillTemplateId, baseCooldownMs, paceMode);
             long cd = System.Math.Max(0L, baseCooldownMs);
             if (SlowExtraCdSkillIds.Contains(skillTemplateId))
                 return cd + 500L;
+            if (string.Equals(paceMode, "auto", StringComparison.OrdinalIgnoreCase))
+                return System.Math.Max(UpSmProAutoTuner.HardMinAutoCdMs, cd + UpSmProAutoTuner.InitialExtraMarginMs);
             if (string.Equals(paceMode, "turbo", StringComparison.OrdinalIgnoreCase))
-                return System.Math.Max(320L, cd + 10L);
+                return System.Math.Max(390L, cd * 11L / 10L);
             return System.Math.Max(415L, cd * 6L / 5L);
         }
 
@@ -45,7 +49,7 @@ namespace Mod.UpSmPro
             return false;
         }
 
-        public static bool IsSkillReadyForPace(Char me, Skill s, string paceMode, long gameNowMs)
+        public static bool IsSkillReadyForPace(Char me, Skill s, string paceMode, long gameNowMs, UpSmProAutoTuner tuner = null)
         {
             if (me == null || s?.template == null || s.paintCanNotUseSkill) return false;
             if (s.template.id == 10 || s.template.id == 11)
@@ -65,11 +69,11 @@ namespace Mod.UpSmPro
             {
                 return false;
             }
-            long effectiveCd = ComputeSkillCooldownMs(s.template.id, s.coolDown, paceMode);
+            long effectiveCd = ComputeSkillCooldownMs(s.template.id, s.coolDown, paceMode, tuner);
             return gameNowMs - s.lastTimeUseThisSkill >= effectiveCd;
         }
 
-        public static Skill PickAttackSkill(Char me, UpSmProConfig cfg, long gameNowMs)
+        public static Skill PickAttackSkill(Char me, UpSmProConfig cfg, long gameNowMs, UpSmProAutoTuner tuner = null)
         {
             if (me?.vSkill == null) return me?.myskill;
             string mode = cfg.AttackSkillMode ?? "melee_only";
@@ -96,7 +100,7 @@ namespace Mod.UpSmPro
                     _ => MeleeSkillIds.Contains(id)
                 };
                 if (!allowed) continue;
-                if (!IsSkillReadyForPace(me, s, cfg.AttackPaceMode, gameNowMs)) continue;
+                if (!IsSkillReadyForPace(me, s, cfg.AttackPaceMode, gameNowMs, tuner)) continue;
 
                 // Ưu tiên skill đặc biệt/đánh lan/đấm nhanh
                 int score = s.maxFight * 100 - s.coolDown / 50;
@@ -105,29 +109,74 @@ namespace Mod.UpSmPro
                 if (score > bestScore) { bestScore = score; best = s; }
             }
 
-            // Fallback về đấm cơ bản nếu chưa chọn kịp hoặc hết KI cho skill mạnh
-            if (best == null)
+            // Chỉ fallback về đấm cơ bản khi không khóa danh sách skill cụ thể
+            if (best == null && !useIdFilter)
             {
                 for (int i = 0; i < me.vSkill.size(); i++)
                 {
                     if (me.vSkill.elementAt(i) is not Skill s || s.template == null) continue;
                     if (!PunchSkillIds.Contains(s.template.id)) continue;
-                    if (IsSkillReadyForPace(me, s, cfg.AttackPaceMode, gameNowMs)) return s;
+                    if (IsSkillReadyForPace(me, s, cfg.AttackPaceMode, gameNowMs, tuner)) return s;
                 }
             }
             return best;
         }
 
+        public static bool IsFlyMobType(int mobType) => mobType == Mob.TYPE_BAY || mobType == Mob.TYPE_BAY_DAU;
+
+        public static bool MatchesMobKind(int mobType, string filter)
+        {
+            if (string.Equals(filter, "fly", StringComparison.OrdinalIgnoreCase))
+                return IsFlyMobType(mobType);
+            if (string.Equals(filter, "ground", StringComparison.OrdinalIgnoreCase))
+                return !IsFlyMobType(mobType);
+            return true;
+        }
+
+        public static bool IsFlyMob(Mob m)
+        {
+            MobTemplate tpl = m?.getTemplate();
+            return tpl != null && IsFlyMobType(tpl.type);
+        }
+
+        public static Skill PickRangeReferenceSkill(Char me, UpSmProConfig cfg)
+        {
+            if (me?.vSkill == null) return me?.myskill;
+            string mode = cfg.AttackSkillMode ?? "melee_only";
+            HashSet<int> slotSet = mode == "slots" ? ParseSlotIndices(cfg.AttackSkillSlots) : null;
+            bool useIdFilter = mode == "slots" && cfg.AttackSkillIds != null && cfg.AttackSkillIds.Count > 0;
+            for (int i = 0; i < me.vSkill.size(); i++)
+            {
+                if (me.vSkill.elementAt(i) is not Skill s || s.template == null) continue;
+                int id = s.template.id;
+                int stype = s.template.type;
+                if (SupportSkillIds.Contains(id)) continue;
+                if (stype != 1 && stype != 4 && id != 10 && id != 11) continue;
+                bool allowed = mode switch
+                {
+                    "punch_only" => PunchSkillIds.Contains(id),
+                    "melee_only" => MeleeSkillIds.Contains(id),
+                    "all" => true,
+                    "slots" => useIdFilter ? cfg.AttackSkillIds.Contains(id) : (slotSet != null && slotSet.Contains(i + 1)),
+                    _ => MeleeSkillIds.Contains(id)
+                };
+                if (allowed) return s;
+            }
+            return me.myskill;
+        }
+
         public static bool IsMobAllowed(Mob m, UpSmProConfig cfg)
         {
-            if (m == null || m.isDie || m.hp <= 0 || m.status == 0 || m.status == 1 || m.isMobMe) return false;
+            if (m == null || m.hp <= 0 || m.status == 0 || m.status == 1 || (m.isDie && m.status != 5) || m.isMobMe) return false;
             if (cfg.SkipSuperMob && m.levelBoss > 0) return false;
+            MobTemplate tpl = m.getTemplate();
+            if (tpl != null && !MatchesMobKind(tpl.type, cfg.MobKindFilter)) return false;
             long maxHp = m.maxHp > 0 ? m.maxHp : m.hp;
             if (cfg.MinMobHp > 0 && maxHp < cfg.MinMobHp) return false;
             if (cfg.MaxMobHp > 0 && maxHp > cfg.MaxMobHp) return false;
             if (!string.IsNullOrEmpty(cfg.TargetMobName))
             {
-                string mName = m.getTemplate()?.name ?? m.mobName ?? "";
+                string mName = tpl?.name ?? m.mobName ?? "";
                 if (!ModConfig.Fold(mName).Contains(ModConfig.Fold(cfg.TargetMobName), StringComparison.Ordinal))
                     return false;
             }
@@ -136,7 +185,7 @@ namespace Mod.UpSmPro
 
         public static List<Mob> CollectValidMobs(UpSmProConfig cfg)
         {
-            var list = new List<Mob>(16);
+            var list = new List<Mob>(24);
             if (GameScr.vMob == null) return list;
             for (int i = 0; i < GameScr.vMob.size(); i++)
             {
@@ -146,58 +195,113 @@ namespace Mod.UpSmPro
             return list;
         }
 
-        public static Mob PickBestMob(Char me, List<Mob> mobs)
+        private static (int mx, int my) MobAnchor(Mob m)
+            => (m.xFirst > 0 ? m.xFirst : m.x, m.yFirst > 0 ? m.yFirst : m.y);
+
+        public static bool HasAnyMobInRange(Char me, List<Mob> mobs, int rx, int ry)
+        {
+            if (me == null || mobs == null) return false;
+            for (int i = 0; i < mobs.Count; i++)
+            {
+                (int mx, int my) = MobAnchor(mobs[i]);
+                if (System.Math.Abs(me.cx - mx) <= rx && System.Math.Abs(me.cy - my) <= ry)
+                    return true;
+            }
+            return false;
+        }
+
+        public static Mob PickBestMob(Char me, List<Mob> mobs, int rx, int ry, bool tdltInstantBlink)
         {
             if (me == null || mobs == null || mobs.Count == 0) return null;
-            Mob best = null;
-            int bestDist = int.MaxValue;
+
+            // Pha 1: Ưu tiên quái ĐANG TRONG TẦM ĐÁNH (0 bước di chuyển, ưu tiên điểm đông quái nhất + dứt điểm máu thấp)
+            Mob bestInRange = null;
+            long bestInScore = long.MinValue;
             for (int i = 0; i < mobs.Count; i++)
             {
                 Mob m = mobs[i];
-                int d = System.Math.Abs(me.cx - m.x) + System.Math.Abs(me.cy - m.y);
-                if (d < bestDist) { bestDist = d; best = m; }
+                (int mx, int my) = MobAnchor(m);
+                int dx = System.Math.Abs(me.cx - mx);
+                int dy = System.Math.Abs(me.cy - my);
+                if (dx > rx || dy > ry) continue;
+                int cluster = CountNeighbors(m, mobs, rx, ry);
+                long hpBonus = m.maxHp > 0 && m.hp < m.maxHp ? 150L : 0L;
+                long score = cluster * 500L + hpBonus - (dx + dy);
+                if (score > bestInScore) { bestInScore = score; bestInRange = m; }
+            }
+            if (bestInRange != null) return bestInRange;
+
+            // Pha 2: Hết quái trong tầm -> quét mượt theo cụm gần nhất (không blink bật qua lại 700px khắp map)
+            Mob best = null;
+            long bestScore = long.MinValue;
+            for (int i = 0; i < mobs.Count; i++)
+            {
+                Mob m = mobs[i];
+                (int mx, int my) = MobAnchor(m);
+                int dist = System.Math.Abs(me.cx - mx) + System.Math.Abs(me.cy - my);
+                int cluster = CountNeighbors(m, mobs, rx, ry);
+                long score = tdltInstantBlink
+                    ? cluster * 320L - dist         // TĐLT blink: quét sạch cụm gần trước, không bật qua lại 700px
+                    : cluster * 90L - dist;         // Up Chay: ưu tiên cụm gần nhất để lướt mượt không chạy vòng
+                if (score > bestScore) { bestScore = score; best = m; }
             }
             return best;
         }
 
-        /// <summary>Tính tọa độ X đứng giữa cụm quái tối ưu cho Up Chay (giảm tối đa bước tele thừa).</summary>
+        private static int CountNeighbors(Mob center, List<Mob> mobs, int rx, int ry)
+        {
+            (int cx, int cy) = MobAnchor(center);
+            int c = 0;
+            for (int i = 0; i < mobs.Count; i++)
+            {
+                (int ox, int oy) = MobAnchor(mobs[i]);
+                if (System.Math.Abs(ox - cx) <= rx && System.Math.Abs(oy - cy) <= ry)
+                    c++;
+            }
+            return c;
+        }
+
+        /// <summary>Tính tọa độ X đứng giữa cụm quái tối ưu (luôn giữ primary nằm chặt trong tầm đánh).</summary>
         public static int ComputeClusterStandX(int meX, int primaryX, int primaryY, List<Mob> mobs, int rangePx)
         {
             if (mobs == null || mobs.Count <= 1) return primaryX;
+            int safeRange = System.Math.Max(16, rangePx - 8);
             long sumX = primaryX;
             int count = 1;
-            int span = System.Math.Clamp(rangePx * 2, 100, 320);
+            int span = System.Math.Clamp(safeRange * 2, 80, 280);
             for (int i = 0; i < mobs.Count; i++)
             {
                 Mob m = mobs[i];
-                if (System.Math.Abs(m.x - primaryX) <= span && System.Math.Abs(m.y - primaryY) <= 96)
+                if (System.Math.Abs(m.x - primaryX) <= span && System.Math.Abs(m.y - primaryY) <= 72)
                 {
                     sumX += m.x;
                     count++;
                 }
             }
             int center = (int)(sumX / count);
-            if (System.Math.Abs(center - primaryX) > rangePx)
-                center = primaryX + System.Math.Sign(center - primaryX) * rangePx;
+            if (System.Math.Abs(center - primaryX) > safeRange)
+                center = primaryX + System.Math.Sign(center - primaryX) * safeRange;
             return center;
         }
 
+        /// <summary>Tầm đánh chuẩn TeaMobi v250 khớp GameScr.cs:2427 (dx, dy thật trừ biên an toàn 8px, không phồng 5/3 gây đánh hụt).</summary>
         public static (int rangeX, int rangeY) EffectiveSkillRange(Skill s)
         {
-            if (s == null) return (56, 56);
-            int rx = s.dx > 0 ? System.Math.Clamp(s.dx * 5 / 3, 52, 340) : 56;
-            int ry = s.dy > 0 ? System.Math.Clamp(s.dy * 5 / 3, 52, 220) : 56;
-            if (s.template != null && PunchSkillIds.Contains(s.template.id))
+            if (s == null) return (48, 48);
+            int rx = s.dx > 0 ? System.Math.Clamp(s.dx - 8, 44, 280) : 48;
+            int ry = s.dy > 0 ? System.Math.Clamp(s.dy - 6, 44, 160) : 48;
+            if (s.template != null && (s.template.id == 0 || s.template.id == 2 || s.template.id == 4))
             {
-                rx = System.Math.Min(rx, 58);
-                ry = System.Math.Min(ry, 58);
+                rx = System.Math.Min(rx, 54);
+                ry = System.Math.Min(ry, 54);
             }
             return (rx, ry);
         }
 
-        public static bool FireFastAttack(Char me, Skill skill, Mob primary, List<Mob> allMobs, bool tdltWide, bool fastNoAnim, long gameNowMs)
+        public static bool FireFastAttack(Char me, Skill skill, Mob primary, List<Mob> allMobs, bool tdltWide, bool fastNoAnim, long gameNowMs, HashSet<int> targetedMobIds = null)
         {
             if (me == null || skill?.template == null || primary == null) return false;
+            targetedMobIds?.Clear();
 
             if (me.myskill == null || me.myskill.template == null || me.myskill.template.id != skill.template.id)
             {
@@ -235,6 +339,7 @@ namespace Mod.UpSmPro
             (int rx, int ry) = EffectiveSkillRange(skill);
             var vMob = new MyVector();
             vMob.addElement(primary);
+            targetedMobIds?.Add(primary.mobId);
 
             if (maxTargets > 1 && allMobs != null)
             {
@@ -242,9 +347,11 @@ namespace Mod.UpSmPro
                 {
                     Mob m = allMobs[i];
                     if (m.mobId == primary.mobId) continue;
-                    if (!tdltWide && (System.Math.Abs(m.x - me.cx) > rx + 40 || System.Math.Abs(m.y - me.cy) > ry + 40))
+                    (int mx, int my) = MobAnchor(m);
+                    if (!tdltWide && (System.Math.Abs(mx - me.cx) > rx + 8 || System.Math.Abs(my - me.cy) > ry + 6))
                         continue;
                     vMob.addElement(m);
+                    targetedMobIds?.Add(m.mobId);
                 }
             }
 
@@ -253,11 +360,12 @@ namespace Mod.UpSmPro
             return true;
         }
 
-        public static bool TryPickMatchingItem(Char me, UpSmProConfig cfg, UpSmProStats stats, bool tdltActive, out string rareMsg)
+        public static bool TryPickMatchingItem(Char me, UpSmProConfig cfg, UpSmProStats stats, bool tdltActive, bool hasMobInRange, out string rareMsg)
         {
             rareMsg = "";
             if (me == null || GameScr.vItemMap == null || GameOps.IsBagFull()) return false;
-            int maxDist = tdltActive ? 10_000 : 120;
+            int normalMaxDist = tdltActive ? (hasMobInRange ? 180 : 10_000) : 120;
+            int rareMaxDist = tdltActive ? 10_000 : 120;
             ItemMap best = null;
             int bestDist = int.MaxValue;
             bool bestRare = false;
@@ -269,7 +377,8 @@ namespace Mod.UpSmPro
                 if (it.playerId != -1 && it.playerId != me.charID) continue;
                 if (!ShouldPickItemMap(it, cfg, out bool isRare, out bool isGem)) continue;
                 int dist = System.Math.Abs(me.cx - it.x) + System.Math.Abs(me.cy - it.y);
-                if (dist > maxDist) continue;
+                int limit = (isRare || isGem) ? rareMaxDist : normalMaxDist;
+                if (dist > limit) continue;
                 if (isRare && !bestRare) { best = it; bestDist = dist; bestRare = true; bestGem = isGem; continue; }
                 if (dist < bestDist) { best = it; bestDist = dist; bestRare = isRare; bestGem = isGem; }
             }

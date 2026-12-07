@@ -12,13 +12,42 @@ namespace Mod.UpSmPro
     {
         public static void Run(Action<string, bool> check)
         {
-            // 1. Pacing safe_pc vs turbo khớp chuẩn Mod PC
+            // 1. Pacing safe_pc vs turbo vs auto khớp chuẩn Mod PC
             long safePunch = UpSmProCombatHelper.ComputeSkillCooldownMs(0, 300, "safe_pc");
             long safeLong = UpSmProCombatHelper.ComputeSkillCooldownMs(1, 1000, "safe_pc");
             long safeHeal = UpSmProCombatHelper.ComputeSkillCooldownMs(7, 5000, "safe_pc");
             long turboPunch = UpSmProCombatHelper.ComputeSkillCooldownMs(0, 300, "turbo");
-            check("UpSmPro pacing safe_pc (max 415ms, cd*6/5, +500ms) va turbo (>=320ms)",
-                safePunch == 415 && safeLong == 1200 && safeHeal == 5500 && turboPunch == 320);
+            check("UpSmPro pacing safe_pc (max 415ms, cd*6/5, +500ms) va turbo (max 390ms, cd*1.1)",
+                safePunch == 415 && safeLong == 1200 && safeHeal == 5500 && turboPunch == 390);
+
+            // 1b. AIMD Auto-Tuner siết ms khi dính sạch, khu đông bỏ qua 1 KS nhưng trượt >=2 liên tiếp vẫn tự nới +8ms, giữ margin qua đổi khu
+            var tuner = new UpSmProAutoTuner();
+            long tNow = 5000;
+            for (int i = 0; i < 9; i++)
+            {
+                long eff = tuner.ComputeCooldownMs(17, 330, "auto");
+                tuner.OnAttackSent(tNow, tNow - 10, eff, true, true, false);
+                tNow += eff;
+            }
+            long expectedTight = UpSmProAutoTuner.InitialExtraMarginMs - 5L;
+            bool tightened = tuner.ConfirmedHits == 8 && tuner.ExtraMarginMs == expectedTight
+                && tuner.ComputeCooldownMs(17, 330, "auto") == 330L + expectedTight
+                && System.Math.Abs(tuner.AccuracyPct - 100.0) < 0.1;
+            tuner.OnAttackSent(tNow, 0, 330L + expectedTight, true, false, false); // 1 phát KS đơn lẻ không phạt
+            bool crowdedSafe = tuner.ExtraMarginMs == expectedTight;
+            tNow += 330L + expectedTight;
+            tuner.OnAttackSent(tNow, 0, 330L + expectedTight, true, false, false); // trượt phát thứ 2 liên tiếp -> vẫn nới +8ms
+            bool backedOff = tuner.MissedHits == 2 && tuner.ExtraMarginMs == expectedTight + 8L;
+            long learned = tuner.ExtraMarginMs;
+            tuner.OnZoneChange();
+            bool zoneKept = tuner.ExtraMarginMs == learned;
+            tuner.ExtraMarginMs = 120;
+            tuner.OnZoneChange();
+            bool zoneClamped = tuner.ExtraMarginMs == 96;
+            tuner.ExtraMarginMs = UpSmProAutoTuner.MinExtraMarginMs;
+            bool clamped = tuner.ComputeCooldownMs(0, 300, "auto") == 304 && tuner.ComputeCooldownMs(7, 5000, "auto") == 5500;
+            check("UpSmProAutoTuner AIMD siet/lui theo ACK, giu margin qua doi khu va san 304ms",
+                tightened && crowdedSafe && backedOff && zoneKept && zoneClamped && clamped);
 
             // 2. Stats & ETA calculator
             var stats = new UpSmProStats();
@@ -68,15 +97,61 @@ namespace Mod.UpSmPro
             check("UpSmProBridge ComputeSessionSig 16-hex on dinh",
                 sig.Length == 16 && sig == UpSmProBridge.ComputeSessionSig("acc_demo") && sig != UpSmProBridge.ComputeSessionSig("acc_other"));
 
-            // 7. Config JSON parse NativeAOT-safe + account override
+            // 7. Config JSON parse NativeAOT-safe + account override + mob_kind_filter
             var parsedCfg = new UpSmProConfig();
-            using (var doc = JsonDocument.Parse("{\"farm_map_id\":105,\"goback_enabled\":true,\"goback_map_id\":105,\"goback_zone_id\":3,\"goback_use_coords\":true,\"goback_x\":420,\"goback_y\":312,\"settings\":{\"train_mode\":\"chay\",\"attack_pace_mode\":\"turbo\",\"attack_skill_ids\":[0,1,24],\"skip_super_mob\":true}}"))
+            using (var doc = JsonDocument.Parse("{\"farm_map_id\":105,\"goback_enabled\":true,\"goback_map_id\":105,\"goback_zone_id\":3,\"goback_use_coords\":true,\"goback_x\":420,\"goback_y\":312,\"settings\":{\"train_mode\":\"chay\",\"attack_pace_mode\":\"turbo\",\"mob_kind_filter\":\"fly\",\"tele_to_mob_tdlt\":true,\"attack_skill_ids\":[0,1,24],\"skip_super_mob\":true}}"))
             {
                 parsedCfg.ApplyWrapper(doc.RootElement);
             }
-            check("UpSmProConfig doc JSON profile + ghi de tung acc (NativeAOT-safe)",
+            check("UpSmProConfig doc JSON profile + ghi de tung acc + mob_kind_filter",
                 parsedCfg.FarmMapId == 105 && parsedCfg.TrainMode == "chay" && parsedCfg.AttackPaceMode == "turbo"
+                && parsedCfg.MobKindFilter == "fly" && parsedCfg.TeleToMobTdlt
                 && parsedCfg.AttackSkillIds.Contains(24) && parsedCfg.GobackX == 420 && parsedCfg.GobackZoneId == 3);
+
+            // 7b. Lọc quái bay (TYPE_BAY=4, TYPE_BAY_DAU=5) vs quái đất (0..3) & tầm skill chuẩn
+            bool flyMatch = UpSmProCombatHelper.IsFlyMobType(Mob.TYPE_BAY)
+                && UpSmProCombatHelper.IsFlyMobType(Mob.TYPE_BAY_DAU)
+                && !UpSmProCombatHelper.IsFlyMobType(Mob.TYPE_DI)
+                && UpSmProCombatHelper.MatchesMobKind(Mob.TYPE_BAY, "fly")
+                && !UpSmProCombatHelper.MatchesMobKind(Mob.TYPE_DI, "fly")
+                && UpSmProCombatHelper.MatchesMobKind(Mob.TYPE_DI, "ground")
+                && !UpSmProCombatHelper.MatchesMobKind(Mob.TYPE_BAY, "ground")
+                && UpSmProCombatHelper.MatchesMobKind(Mob.TYPE_BAY, "all")
+                && UpSmProCombatHelper.MatchesMobKind(Mob.TYPE_DI, "all");
+            check("UpSmPro loc quai bay (4/5) vs quai dat (0..3) va tan sat ca 2", flyMatch);
+
+            // 7c. Cơ chế ẩn Namek (gender == 1) tự buff Trị thương hồi HP/KI <= 80% + khẩn cấp <= 45% + bảo toàn goback_use_coords
+            bool nmHealOk = !UpSmProComboRunner.ShouldNamekSelfHeal(0, 50, 100, 50, 100)
+                && !UpSmProComboRunner.ShouldNamekSelfHeal(2, 50, 100, 50, 100)
+                && !UpSmProComboRunner.ShouldNamekSelfHeal(1, 0, 100, 50, 100)
+                && !UpSmProComboRunner.ShouldNamekSelfHeal(1, 90, 100, 90, 100)
+                && UpSmProComboRunner.ShouldNamekSelfHeal(1, 80, 100, 95, 100)
+                && UpSmProComboRunner.ShouldNamekSelfHeal(1, 95, 100, 75, 100)
+                && UpSmProComboRunner.ShouldNamekEmergencyHeal(1, 45, 100)
+                && !UpSmProComboRunner.ShouldNamekEmergencyHeal(1, 46, 100);
+            var gbPreserveCfg = new UpSmProConfig();
+            using (var doc2 = JsonDocument.Parse("{\"farm_map_id\":-1,\"goback_map_id\":-1,\"goback_use_coords\":false,\"goback_x\":-1,\"settings\":{\"goback_use_coords\":true}}"))
+            {
+                gbPreserveCfg.ApplyWrapper(doc2.RootElement);
+            }
+            check("UpSmPro co che an Namek <=80%/khan<=45% va bao toan goback_use_coords", nmHealOk && gbPreserveCfg.GobackUseCoords);
+
+            // 7d. Xoay đa skill C# không nghẽn CD chiêu dài, clear pending không tạo miss ảo, xác nhận sớm Trị thương
+            bool multiSkillOk = UpSmProEngine.IsAttackPacedMono(200, 0, -1, 180, 1064) // chiêu dài (Kamejoko/Antomic) xả ngay sau 200ms khi chưa dùng
+                && !UpSmProEngine.IsAttackPacedMono(150, 0, -1, 180, 1064)            // vẫn giữ gap toàn cục 180ms
+                && !UpSmProEngine.IsAttackPacedMono(900, 400, 200, 180, 1064)         // chặn chiêu dài khi chưa đủ effCd của chính nó
+                && UpSmProEngine.IsAttackPacedMono(1264, 900, 200, 180, 1064);        // đủ effCd của chính nó -> xả
+            var t2 = new UpSmProAutoTuner();
+            t2.OnAttackSent(1000, 0, 400, true, true, false);
+            t2.ClearPendingPreserveConfirmed(1050);
+            long beforeMiss = t2.MissedHits;
+            t2.OnAttackSent(1500, 1050, 400, true, true, false);
+            bool noFalseMiss = t2.ConfirmedHits == 1 && t2.MissedHits == beforeMiss;
+            bool healVerifyOk = UpSmProComboRunner.EvaluateHealVerify(1_000_000, 1_000_000, 950_000, 1_000_000, 980_000, 750_000, 10_080, 11_800) == 1
+                && UpSmProComboRunner.EvaluateHealVerify(980_000, 1_000_000, 750_000, 1_000_000, 980_000, 750_000, 10_500, 11_800) == 0
+                && UpSmProComboRunner.EvaluateHealVerify(980_000, 1_000_000, 750_000, 1_000_000, 980_000, 750_000, 11_800, 11_800) == -1;
+            check("UpSmPro da-skill mono, khong miss ao sau clear pending, va xac nhan som NM #7",
+                multiSkillOk && noFalseMiss && healVerifyOk);
 
             // 8. EcoRender MapOnly -> Blackout -> Full restore & 120x90 clamp check
             EcoRender.Apply(EcoMode.MapOnly);

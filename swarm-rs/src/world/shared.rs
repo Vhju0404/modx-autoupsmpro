@@ -279,6 +279,14 @@ impl SharedWorld {
             .unwrap_or_default()
     }
 
+    pub fn mob_type(&self, tpl_id: i16) -> i8 {
+        self.meta
+            .read()
+            .ok()
+            .and_then(|m| m.mobs.get(&tpl_id).map(|t| t.mob_type))
+            .unwrap_or(1)
+    }
+
     pub fn map_name(&self, map_id: u16) -> String {
         self.meta
             .read()

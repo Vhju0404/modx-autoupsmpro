@@ -211,7 +211,7 @@ impl LiveConn {
 pub fn apply_server_cmd(
     cmd: HubCommand,
     fsm: &mut BotFsm,
-    st: &SessionState,
+    st: &mut SessionState,
     now_ms: i64,
     out_pkts: &mut Vec<Packet>,
 ) -> bool {

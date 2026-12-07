@@ -24,12 +24,19 @@ func TestStoreVaultEncryptDecryptAndNormalize(t *testing.T) {
 	cfg.WindowWidth = 90 // phải clamp lên 120
 	cfg.WindowHeight = 50 // phải clamp lên 90
 	cfg.AttackPaceMode = "turbo"
+	cfg.MobKindFilter = "FLY"
 	saved, err := st.SaveSettings(cfg)
 	if err != nil {
 		t.Fatalf("SaveSettings failed: %v", err)
 	}
 	if saved.WindowWidth != 120 || saved.WindowHeight != 90 {
 		t.Fatalf("expected 120x90 clamp, got %dx%d", saved.WindowWidth, saved.WindowHeight)
+	}
+	if saved.MobKindFilter != "fly" {
+		t.Fatalf("expected normalized mob_kind_filter=fly, got %q", saved.MobKindFilter)
+	}
+	if def := model.DefaultSettings(); !def.TeleToMobTDLT || def.MobKindFilter != "all" || def.AttackPaceMode != "auto" {
+		t.Fatalf("expected default TeleToMobTDLT=true, MobKindFilter=all, AttackPaceMode=auto, got %+v", def)
 	}
 
 	rawBytes, err := os.ReadFile(filepath.Join(dir, "settings.json"))

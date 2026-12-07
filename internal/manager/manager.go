@@ -37,9 +37,23 @@ type Manager struct {
 	arrangePending  bool
 	logs            []model.LogEntry
 	emitEvent       EventEmitter
-	ctx             context.Context
-	cancel          context.CancelFunc
-	started         bool
+	ctx                context.Context
+	cancel             context.CancelFunc
+	started            bool
+	socketPortOverride int
+}
+
+func (m *Manager) SetSocketPortOverride(port int) {
+	m.mu.Lock()
+	m.socketPortOverride = port
+	m.mu.Unlock()
+}
+
+func (m *Manager) effectiveSocketPort() int {
+	if m.socketPortOverride > 1024 && m.socketPortOverride <= 65535 {
+		return m.socketPortOverride
+	}
+	return m.store.GetSettings().SocketPort
 }
 
 func New(st *store.Store, emit EventEmitter) *Manager {
@@ -70,7 +84,7 @@ func (m *Manager) Start() error {
 		m.mu.Unlock()
 		return nil
 	}
-	port := m.store.GetSettings().SocketPort
+	port := m.effectiveSocketPort()
 	m.hub = socket.NewHub(port, socket.Handlers{
 		VerifySig: func(accountID, sig string) bool {
 			return strings.EqualFold(strings.TrimSpace(sig), store.ComputeSessionSig(accountID))

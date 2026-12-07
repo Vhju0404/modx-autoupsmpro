@@ -71,11 +71,13 @@ pub async fn run_farm_session(
             continue;
         }
 
+        let login_started = Instant::now();
         let mut last_tick = Instant::now();
         let mut last_tele = Instant::now();
         let mut last_map = u16::MAX;
         let mut last_zone = i8::MIN;
         let mut fatal_err: Option<String> = None;
+        let mut retry_wait_secs: Option<u64> = None;
 
         loop {
             if let Some(rx_s) = stop_rx.as_mut() {
@@ -91,8 +93,20 @@ pub async fn run_farm_session(
 
             let now_ms = started.elapsed().as_millis() as i64;
 
-            // Nhận gói mạng nhanh (~40ms timeout) để combat mượt không trễ
-            match conn.recv_timeout(Duration::from_millis(40)).await {
+            // Watchdog chống treo Connecting vô hạn nếu server im lặng sau khi gửi login
+            if !st.in_world() && login_started.elapsed() >= Duration::from_secs(20) {
+                fsm.fsm_state = "Reconnect".into();
+                fsm.status_text = "Quá thời gian vào game — kết nối lại".into();
+                if let Some(h) = hub.as_ref() {
+                    h.send_telemetry(&st, &fsm, &world, now_ms);
+                }
+                break;
+            }
+
+            // Khi đã vào map: nhận gói 6ms / tick 8ms để giảm trễ lượng tử nhịp đánh; lúc đăng nhập giữ nhẹ 35ms/50ms
+            let in_world = st.in_world();
+            let recv_ms = if in_world { 6 } else { 35 };
+            match conn.recv_timeout(Duration::from_millis(recv_ms)).await {
                 Ok(Some(pkt)) => {
                     let replies = rx::handle_packet(&pkt, &mut st, &world, now_ms);
                     if !replies.is_empty() && conn.send_all(&replies).await.is_err() {
@@ -113,6 +127,27 @@ pub async fn run_farm_session(
                             fatal_err = Some(dlg);
                             break;
                         }
+                        if !st.in_world()
+                            && (f.contains("vuilongdoi")
+                                || f.contains("vuilongcho")
+                                || f.contains("dangdangnhap")
+                                || f.contains("thulai")
+                                || f.contains("baotri")
+                                || f.contains("quatai")
+                                || f.contains("khongthe"))
+                        {
+                            let secs = crate::text::extract_first_number(&dlg)
+                                .map(|n| n.clamp(2, 60) as u64)
+                                .unwrap_or(6);
+                            let short: String = dlg.chars().take(80).collect();
+                            fsm.fsm_state = "Cooldown".into();
+                            fsm.status_text = format!("Chờ server {}s · {}", secs, short);
+                            if let Some(h) = hub.as_ref() {
+                                h.send_telemetry(&st, &fsm, &world, now_ms);
+                            }
+                            retry_wait_secs = Some(secs + 1);
+                            break;
+                        }
                     }
                     if st.in_world() && (st.map_id != last_map || st.zone_id != last_zone) {
                         last_map = st.map_id;
@@ -127,14 +162,15 @@ pub async fn run_farm_session(
             let mut out_pkts = Vec::new();
             if let Some(h) = hub.as_mut() {
                 while let Some(cmd) = h.try_recv() {
-                    if apply_server_cmd(cmd, &mut fsm, &st, now_ms, &mut out_pkts) {
+                    if apply_server_cmd(cmd, &mut fsm, &mut st, now_ms, &mut out_pkts) {
                         conn.shutdown().await;
                         return SessionOutcome::StoppedByControl;
                     }
                 }
             }
 
-            if last_tick.elapsed() >= Duration::from_millis(65) {
+            let tick_ms = if st.in_world() { 8 } else { 50 };
+            if last_tick.elapsed() >= Duration::from_millis(tick_ms) {
                 last_tick = Instant::now();
                 fsm.tick(&mut st, &world, &graph, now_ms, &mut out_pkts);
             }
@@ -162,7 +198,21 @@ pub async fn run_farm_session(
         if let Some(err) = fatal_err {
             return SessionOutcome::FatalAuth(err);
         }
-        streak += 1;
-        sleep(connect_backoff_duration(streak)).await;
+        let wait_dur = if let Some(s) = retry_wait_secs {
+            streak = 0;
+            Duration::from_secs(s)
+        } else {
+            streak += 1;
+            connect_backoff_duration(streak)
+        };
+        let wait_until = Instant::now() + wait_dur;
+        while Instant::now() < wait_until {
+            if let Some(rx_s) = stop_rx.as_mut() {
+                if rx_s.try_recv().is_ok() {
+                    return SessionOutcome::StoppedByControl;
+                }
+            }
+            sleep(Duration::from_millis(250)).await;
+        }
     }
 }

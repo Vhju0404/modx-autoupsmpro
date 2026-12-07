@@ -100,15 +100,18 @@ func (a *App) handleBulkUpdateAccounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		IDs           []string `json:"ids"`
-		FarmMapID     *int     `json:"farm_map_id,omitempty"`
-		FarmZoneID    *int     `json:"farm_zone_id,omitempty"`
-		ProxyMode     *string  `json:"proxy_mode,omitempty"`
-		RunMode       *string  `json:"run_mode,omitempty"`
-		GobackEnabled *bool    `json:"goback_enabled,omitempty"`
-		TargetPower   *int64   `json:"target_power,omitempty"`
-		TargetGold    *int64   `json:"target_gold,omitempty"`
-		Enabled       *bool    `json:"enabled,omitempty"`
+		IDs             []string `json:"ids"`
+		FarmMapID       *int     `json:"farm_map_id,omitempty"`
+		FarmZoneID      *int     `json:"farm_zone_id,omitempty"`
+		ProxyMode       *string  `json:"proxy_mode,omitempty"`
+		RunMode         *string  `json:"run_mode,omitempty"`
+		GobackEnabled   *bool    `json:"goback_enabled,omitempty"`
+		GobackMapID     *int     `json:"goback_map_id,omitempty"`
+		GobackZoneID    *int     `json:"goback_zone_id,omitempty"`
+		GobackUseCoords *bool    `json:"goback_use_coords,omitempty"`
+		TargetPower     *int64   `json:"target_power,omitempty"`
+		TargetGold      *int64   `json:"target_gold,omitempty"`
+		Enabled         *bool    `json:"enabled,omitempty"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "JSON không hợp lệ")
@@ -139,6 +142,15 @@ func (a *App) handleBulkUpdateAccounts(w http.ResponseWriter, r *http.Request) {
 		if req.GobackEnabled != nil {
 			v := *req.GobackEnabled
 			accs[i].GobackEnabled = &v
+		}
+		if req.GobackMapID != nil {
+			accs[i].GobackMapID = *req.GobackMapID
+		}
+		if req.GobackZoneID != nil {
+			accs[i].GobackZoneID = *req.GobackZoneID
+		}
+		if req.GobackUseCoords != nil {
+			accs[i].GobackUseCoords = *req.GobackUseCoords
 		}
 		if req.TargetPower != nil {
 			accs[i].TargetPower = *req.TargetPower

@@ -95,6 +95,12 @@ func NormalizeSettings(cfg model.Settings) model.Settings {
 	if cfg.MaxMobHP < 0 {
 		cfg.MaxMobHP = 0
 	}
+	switch strings.ToLower(strings.TrimSpace(cfg.MobKindFilter)) {
+	case "all", "ground", "fly":
+		cfg.MobKindFilter = strings.ToLower(strings.TrimSpace(cfg.MobKindFilter))
+	default:
+		cfg.MobKindFilter = def.MobKindFilter
+	}
 	cfg.TargetMobName = strings.TrimSpace(cfg.TargetMobName)
 
 	switch strings.ToLower(strings.TrimSpace(cfg.TrainMode)) {
@@ -104,7 +110,7 @@ func NormalizeSettings(cfg model.Settings) model.Settings {
 		cfg.TrainMode = def.TrainMode
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.AttackPaceMode)) {
-	case "safe_pc", "turbo":
+	case "auto", "safe_pc", "turbo":
 		cfg.AttackPaceMode = strings.ToLower(strings.TrimSpace(cfg.AttackPaceMode))
 	default:
 		cfg.AttackPaceMode = def.AttackPaceMode

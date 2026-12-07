@@ -199,6 +199,14 @@ pub fn attack_char(char_id: i32, cdir: i8) -> Packet {
     pkt(-60, w)
 }
 
+/// Namek self-heal (`Trị thương` ID 7): TeaMobi server loops `readInt()` on `cmd=-60` while bytes remain,
+/// so trailing `cdir` triggers EOF before healing. Exact 4-byte `char_id` verified live on sv7.
+pub fn self_heal_char(char_id: i32) -> Packet {
+    let mut w = Writer::with_capacity(4);
+    w.write_i32(char_id);
+    pkt(-60, w)
+}
+
 pub fn pick_item(item_map_id: i16) -> Packet {
     let mut w = Writer::with_capacity(2);
     w.write_i16(item_map_id);

@@ -4139,6 +4139,7 @@ public class Controller : IMessageHandler
 				GameCanvas.debug("SA83v1", 2);
 				if (mob9 != null)
 				{
+					ModKit.ModHost.NotifyMobDamaged(mob9.mobId);
 					mob9.hp = msg.reader().readLong();
 					mob9.updateHp_bar();
 					long num177 = msg.reader().readLong();
@@ -4196,6 +4197,7 @@ public class Controller : IMessageHandler
 				}
 				if (mob9 != null)
 				{
+					ModKit.ModHost.NotifyMobDamaged(mob9.mobId);
 					mob9.hp = msg.reader().readLong();
 					mob9.updateHp_bar();
 					GameScr.startFlyText(mResources.miss, mob9.x, mob9.y - mob9.h, 0, -2, mFont.MISS);
@@ -4220,6 +4222,7 @@ public class Controller : IMessageHandler
 					break;
 				}
 				mob9.startDie();
+				ModKit.ModHost.NotifyMobKilled(mob9.mobId);
 				try
 				{
 					long num185 = msg.reader().readLong();

@@ -34,6 +34,8 @@ namespace Mod.UpSmPro
         private long lastPotentialAtMs;
         private long lastShopActionAtMs;
         private long lastCharmBoughtAtMs;
+        private long lastTdltUseAtMs;
+        private long lastTdltBuySentAtMs;
         private long lastTdltBuyFailAtMs;
         private int charmCursor;
         private bool shopOpened;
@@ -43,6 +45,7 @@ namespace Mod.UpSmPro
         {
             shopOpened = false;
             sellPendingIdx = -1;
+            lastTdltBuySentAtMs = 0;
         }
 
         public void OnShopReceived() => shopOpened = true;
@@ -134,13 +137,14 @@ namespace Mod.UpSmPro
         {
             if (me == null) return BagShopTask.None;
 
-            // Dùng TĐLT có sẵn trong túi trước khi đi mua
+            // Dùng TĐLT có sẵn trong túi trước khi đi mua (giãn 2.5s chống cắn 2 cái liên tiếp)
             if (cfg.TrainMode == "tdlt" && !tdltActive)
             {
+                if (nowMs - lastTdltUseAtMs < 2500L) return BagShopTask.None;
                 int idx = GameOps.FindBagIndexByTemplate(cfg.TdltItemId);
                 if (idx >= 0)
                 {
-                    GameOps.UseBagItem(idx);
+                    if (GameOps.UseBagItem(idx)) lastTdltUseAtMs = nowMs;
                     return BagShopTask.None;
                 }
                 if (cfg.AutoBuyTdlt && nowMs - lastTdltBuyFailAtMs >= 60_000L && (me.luong >= 1 || me.luongKhoa >= 1))
@@ -205,17 +209,26 @@ namespace Mod.UpSmPro
 
             if (shopOpened)
             {
-                lastShopActionAtMs = nowMs;
-                Service.gI().buyItem(3, itemId, 1);
                 if (itemId == UpSmProConfig.ItemTdlt)
                 {
-                    int idx = GameOps.FindBagIndexByTemplate(itemId);
-                    if (idx >= 0) { GameOps.UseBagItem(idx); ResetShopState(); return true; }
-                    // Nếu không đủ tiền sẽ không tăng số lượng sau vài nhịp -> đặt cooldown
-                    lastTdltBuyFailAtMs = nowMs;
-                    ResetShopState();
-                    return true;
+                    int idxNow = GameOps.FindBagIndexByTemplate(itemId);
+                    if (idxNow >= 0)
+                    {
+                        if (GameOps.UseBagItem(idxNow)) lastTdltUseAtMs = nowMs;
+                        ResetShopState();
+                        return true;
+                    }
+                    if (lastTdltBuySentAtMs > 0)
+                    {
+                        if (nowMs - lastTdltBuySentAtMs < 2200L) return false;
+                        lastTdltBuyFailAtMs = nowMs;
+                        ResetShopState();
+                        return true;
+                    }
+                    lastTdltBuySentAtMs = nowMs;
                 }
+                lastShopActionAtMs = nowMs;
+                Service.gI().buyItem(3, itemId, 1);
                 return false;
             }
 

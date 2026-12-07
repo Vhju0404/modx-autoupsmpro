@@ -25,7 +25,7 @@ window.TAB_STATS = {
           <td class="mono text-green"><strong>${FMT.num(s.power_per_hour)}/h</strong></td>
           <td class="mono">+${FMT.num(s.gained_potential)}<div class="text-dim" style="font-size:10.5px">${FMT.num(s.potential_per_hour)}/h</div></td>
           <td class="mono text-sky"><strong>+${FMT.num(s.gained_gold)}</strong><div class="text-dim" style="font-size:10.5px">${FMT.num(s.gold_per_hour)} v/h</div></td>
-          <td class="mono">${Number(s.hits_per_min || 0).toFixed(1)}/p</td>
+          <td class="mono"><strong class="text-green">${Number(s.mobs_per_min || 0).toFixed(1)} q/p</strong><div class="text-dim" style="font-size:10.5px">${Number(s.hits_per_min || 0).toFixed(1)} đ/p · ${Number(s.hit_accuracy_pct || 0).toFixed(0)}%${s.effective_cd_ms ? ` · ${s.effective_cd_ms}ms` : ""}</div></td>
           <td class="mono">${s.deaths || 0} / ${s.relogs || 0}</td>
           <td class="mono">${FMT.dur(s.eta_power_sec || s.eta_gold_sec)}</td>
           <td>${active ? `<button class="btn-xs" onclick="API.hotAction('${row.account.id}','reset_stats').then(()=>FMT.toast('Đã reset đo!','success'))">↺ Reset</button>` : "—"}</td>
@@ -68,7 +68,7 @@ window.TAB_STATS = {
               <thead>
                 <tr>
                   <th>Tài Khoản</th><th>Thời Gian</th><th>+SM (/phút)</th><th>SM / Giờ</th>
-                  <th>+TN (/giờ)</th><th>+Vàng (/giờ)</th><th>Đòn/p</th><th>Chết/Relog</th><th>ETA</th><th>Reset</th>
+                  <th>+TN (/giờ)</th><th>+Vàng (/giờ)</th><th>Quái/p · Nhịp</th><th>Chết/Relog</th><th>ETA</th><th>Reset</th>
                 </tr>
               </thead>
               <tbody id="statsTableBody"></tbody>

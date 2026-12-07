@@ -24,6 +24,7 @@ namespace Mod.UpSmPro
         public int MaxPlayersZone = 3;
         public bool AutoSplitZones = true;
         public bool SkipSuperMob = true;
+        public string MobKindFilter = "all";         // "all" | "ground" | "fly"
         public long MinMobHp;
         public long MaxMobHp;
         public string TargetMobName = "";
@@ -31,9 +32,9 @@ namespace Mod.UpSmPro
 
         // 2. Train mượt & Combo 27 Skill
         public string TrainMode = "tdlt";            // "tdlt" | "chay"
-        public bool TeleToMobTdlt;                   // false = đứng xả toàn map chuẩn Mod PC
+        public bool TeleToMobTdlt = true;            // true = blink 1 gói không hoạt ảnh tàn sát cả khu
         public bool FastAttackNoAnim = true;         // Xóa hoạt ảnh skillPaint, xả gói trực tiếp
-        public string AttackPaceMode = "safe_pc";    // "safe_pc" | "turbo"
+        public string AttackPaceMode = "auto";       // "auto" | "safe_pc" | "turbo"
         public string AttackSkillMode = "melee_only";// "punch_only" | "melee_only" | "all" | "slots"
         public string AttackSkillSlots = "1";
         public HashSet<int> AttackSkillIds = new HashSet<int> { 0, 2, 4, 17 };
@@ -126,11 +127,15 @@ namespace Mod.UpSmPro
             if (gm >= 0) GobackMapId = gm;
             int gz = GetInt(root, "goback_zone_id", -1);
             if (gz >= 0) GobackZoneId = gz;
-            if (root.TryGetProperty("goback_use_coords", out var guc) && (guc.ValueKind == JsonValueKind.True || guc.ValueKind == JsonValueKind.False))
-                GobackUseCoords = guc.GetBoolean();
             int gx = GetInt(root, "goback_x", -1);
             int gy = GetInt(root, "goback_y", -1);
             if (gx >= 0 && gy >= 0) { GobackX = gx; GobackY = gy; }
+            bool accHasExplicitGb = gm >= 0 || gx > 0;
+            if (root.TryGetProperty("goback_use_coords", out var guc) && (guc.ValueKind == JsonValueKind.True || guc.ValueKind == JsonValueKind.False))
+            {
+                bool b = guc.GetBoolean();
+                if (b || accHasExplicitGb) GobackUseCoords = b;
+            }
 
             long tp = GetLong(root, "target_power", 0);
             if (tp > 0) TargetPower = tp;
@@ -156,6 +161,8 @@ namespace Mod.UpSmPro
             MaxPlayersZone = System.Math.Clamp(GetInt(s, "max_players_zone", MaxPlayersZone), 1, 30);
             AutoSplitZones = GetBool(s, "auto_split_zones", AutoSplitZones);
             SkipSuperMob = GetBool(s, "skip_super_mob", SkipSuperMob);
+            MobKindFilter = GetStr(s, "mob_kind_filter", MobKindFilter).Trim().ToLowerInvariant();
+            if (MobKindFilter != "all" && MobKindFilter != "ground" && MobKindFilter != "fly") MobKindFilter = "all";
             MinMobHp = System.Math.Max(0, GetLong(s, "min_mob_hp", MinMobHp));
             MaxMobHp = System.Math.Max(0, GetLong(s, "max_mob_hp", MaxMobHp));
             TargetMobName = GetStr(s, "target_mob_name", TargetMobName).Trim();
@@ -165,7 +172,7 @@ namespace Mod.UpSmPro
             TeleToMobTdlt = GetBool(s, "tele_to_mob_tdlt", TeleToMobTdlt);
             FastAttackNoAnim = GetBool(s, "fast_attack_no_anim", FastAttackNoAnim);
             AttackPaceMode = GetStr(s, "attack_pace_mode", AttackPaceMode).Trim().ToLowerInvariant();
-            if (AttackPaceMode != "safe_pc" && AttackPaceMode != "turbo") AttackPaceMode = "safe_pc";
+            if (AttackPaceMode != "auto" && AttackPaceMode != "safe_pc" && AttackPaceMode != "turbo") AttackPaceMode = "safe_pc";
             AttackSkillMode = GetStr(s, "attack_skill_mode", AttackSkillMode).Trim().ToLowerInvariant();
             AttackSkillSlots = GetStr(s, "attack_skill_slots", AttackSkillSlots);
             ReadIntSet(s, "attack_skill_ids", AttackSkillIds);

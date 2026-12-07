@@ -32,6 +32,18 @@ namespace ModKit
         public static long LastZoneListAt { get; private set; }
         public static Action RelogHandler { get; set; }
         public static Func<string, bool> CaptchaAnswerHandler { get; set; }
+        public static Action<int> OnMobDamagedHook { get; set; }
+        public static Action<int> OnMobKilledHook { get; set; }
+
+        public static void NotifyMobDamaged(int mobId)
+        {
+            try { OnMobDamagedHook?.Invoke(mobId); } catch { }
+        }
+
+        public static void NotifyMobKilled(int mobId)
+        {
+            try { OnMobKilledHook?.Invoke(mobId); } catch { }
+        }
 
         public static void Register(IModPlugin plugin)
         {

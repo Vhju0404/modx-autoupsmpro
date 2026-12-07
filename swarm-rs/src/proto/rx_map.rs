@@ -313,6 +313,127 @@ pub fn parse_other_char(cid: i32, clan_id: i32, rd: &mut Reader<'_>) -> io::Resu
     })
 }
 
+pub fn handle_mob_packet(
+    cmd: i8,
+    rd: &mut Reader<'_>,
+    st: &mut SessionState,
+    now_ms: i64,
+) -> io::Result<()> {
+    match cmd {
+        -9 | 45 => {
+            let idx = rd.read_u8()? as usize;
+            let hp = rd.read_i64()?;
+            if let Some(m) = st.mobs.get_mut(idx) {
+                m.hp = hp;
+                if cmd == -9 && hp <= 0 {
+                    m.is_die = true;
+                    m.status = 0;
+                } else if hp > 0 && (m.is_die || m.status == 0) {
+                    m.is_die = false;
+                    m.status = 5;
+                }
+                if st.last_attack_sent_ms > 0
+                    && now_ms - st.last_attack_sent_ms <= 650
+                    && (st.last_attack_mob_ids.contains(&m.mob_id)
+                        || (st.last_attack_mob_ids.is_empty() && st.count_other_players() == 0))
+                {
+                    st.last_hit_confirm_ms = now_ms;
+                }
+            }
+        }
+        -12 => {
+            let idx = rd.read_u8()? as usize;
+            let (mx, my, mob_id, was_alive) = if let Some(m) = st.mobs.get_mut(idx) {
+                let alive = !m.is_die && m.status != 0;
+                m.hp = 0;
+                m.is_die = true;
+                m.status = 0;
+                (m.x, m.y, m.mob_id, alive)
+            } else {
+                (0, 0, idx as u8, false)
+            };
+            if was_alive && st.last_attack_sent_ms > 0 && now_ms - st.last_attack_sent_ms <= 650 {
+                let ours = st.last_attack_mob_ids.contains(&mob_id)
+                    || (st.last_attack_mob_ids.is_empty()
+                        && (st.count_other_players() == 0
+                            || ((mx - st.cx).abs() <= 240 && (my - st.cy).abs() <= 180)));
+                if ours {
+                    st.last_hit_confirm_ms = now_ms;
+                    st.mobs_killed += 1;
+                }
+            }
+            if rd.remaining() >= 9 {
+                let _dmg = rd.read_i64()?;
+                let _crit = rd.read_bool()?;
+                if let Ok(cnt) = rd.read_u8() {
+                    for _ in 0..cnt {
+                        let imid = rd.read_i16()?;
+                        let tid = rd.read_i16()?;
+                        let ix = rd.read_i16()?;
+                        let iy = rd.read_i16()?;
+                        let pid = rd.read_i32()?;
+                        st.items.push(ItemMapState {
+                            item_map_id: imid,
+                            template_id: tid,
+                            x: if ix != 0 { ix } else { mx },
+                            y: if iy != 0 { iy } else { my },
+                            player_id: pid,
+                        });
+                    }
+                }
+            }
+        }
+        -75 => {
+            let idx = rd.read_u8()? as usize;
+            let lvl_boss = rd.read_i8()?;
+            if let Some(m) = st.mobs.get_mut(idx) {
+                m.level_boss = lvl_boss;
+            }
+        }
+        -13 => {
+            let idx = rd.read_u8()? as usize;
+            let _sys = rd.read_i8()?;
+            let lvl_boss = rd.read_i8()?;
+            let hp = rd.read_i64()?;
+            if let Some(m) = st.mobs.get_mut(idx) {
+                m.level_boss = lvl_boss;
+                m.x = m.x_first;
+                m.y = m.y_first;
+                m.hp = hp;
+                m.max_hp = hp;
+                m.status = 5;
+                m.is_die = false;
+            }
+        }
+        -11 => {
+            let idx = rd.read_u8()? as usize;
+            let dmg_hp = rd.read_i64()?;
+            let dmg_mp = rd.read_i64().unwrap_or(0);
+            st.hp = (st.hp - dmg_hp).max(0);
+            st.mp = (st.mp - dmg_mp).max(0);
+            revive_mob_if_marked_dead(st, idx);
+        }
+        -10 => {
+            let idx = rd.read_u8()? as usize;
+            revive_mob_if_marked_dead(st, idx);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn revive_mob_if_marked_dead(st: &mut SessionState, idx: usize) {
+    if let Some(m) = st.mobs.get_mut(idx) {
+        if m.is_die || m.status == 0 || m.hp <= 0 {
+            m.is_die = false;
+            m.status = 5;
+            if m.hp <= 0 {
+                m.hp = m.max_hp.max(1);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,5 +479,42 @@ mod tests {
         assert_eq!(st.hp, 120);
         assert_eq!(st.mp_max, 200);
         assert_eq!(st.potential, 1200);
+    }
+
+    #[test]
+    fn mob_packet_self_heals_on_attack_and_respawns_on_minus_13() {
+        let mut st = SessionState::default();
+        st.mobs.push(MobState {
+            mob_id: 0,
+            template_id: 39,
+            hp: 0,
+            max_hp: 50_000,
+            x: 500,
+            y: 336,
+            x_first: 500,
+            y_first: 336,
+            status: 0,
+            level_boss: 0,
+            is_boss: false,
+            is_die: true,
+        });
+        // Quái đánh người khác (-10) dù cờ local đang is_die -> tự hồi sống
+        let mut rd10 = Reader::new(&[0u8]);
+        handle_mob_packet(-10, &mut rd10, &mut st, 1000).unwrap();
+        assert!(!st.mobs[0].is_die);
+        assert_eq!(st.mobs[0].status, 5);
+        assert_eq!(st.mobs[0].hp, 50_000);
+
+        // Chết (-12) -> hồi sinh (-13)
+        let mut rd12 = Reader::new(&[0u8]);
+        handle_mob_packet(-12, &mut rd12, &mut st, 1200).unwrap();
+        assert!(st.mobs[0].is_die);
+        let mut live_buf = vec![0u8, 1u8, 0u8];
+        live_buf.extend_from_slice(&60_000i64.to_be_bytes());
+        let mut rd13 = Reader::new(&live_buf);
+        handle_mob_packet(-13, &mut rd13, &mut st, 2000).unwrap();
+        assert!(!st.mobs[0].is_die);
+        assert_eq!(st.mobs[0].hp, 60_000);
+        assert_eq!(st.mobs[0].status, 5);
     }
 }

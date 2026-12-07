@@ -59,6 +59,9 @@ window.TAB_ACCOUNTS = {
       const modeIcon = running ? (rt.running_mode === "headless" ? "👻" : "👁") : "•";
       const proxyText = rt.active_proxy || (a.proxy_mode === "flash" ? "⚡ Flash" : (a.proxy ? "Static" : "Mạng nhà"));
       const gbInfo = a.goback_map_id >= 0 ? `M${a.goback_map_id} K${a.goback_zone_id}` : "Auto";
+      const customPin = (a.farm_map_id >= 0 || a.farm_zone_id >= 0)
+        ? ` · <span style="color:var(--gold)">🔒 Riêng ${a.farm_map_id >= 0 ? "M" + a.farm_map_id : ""}${a.farm_zone_id >= 0 ? "K" + a.farm_zone_id : ""}</span>`
+        : "";
 
       return `
         <tr>
@@ -69,7 +72,7 @@ window.TAB_ACCOUNTS = {
           </td>
           <td>
             <div class="mono text-gold"><strong>${FMT.num(rt.power)}</strong> <span class="text-green">(+${FMT.num(st.gained_power)})</span></div>
-            <div class="mono" style="font-size:11px;color:var(--text-dim)">${FMT.num(st.power_per_hour)}/h · ETA ${FMT.dur(st.eta_power_sec)}</div>
+            <div class="mono" style="font-size:11px;color:var(--text-dim)">${FMT.num(st.power_per_hour)}/h · <span class="text-green">${Number(st.mobs_per_min || 0).toFixed(0)} quái/p</span>${st.effective_cd_ms ? ` · ${st.effective_cd_ms}ms` : ""}</div>
           </td>
           <td>
             <div class="mono text-sky"><strong>${FMT.num(rt.gold)}</strong> ${rt.gold_bars ? `· ${rt.gold_bars} TV` : ""}</div>
@@ -77,7 +80,7 @@ window.TAB_ACCOUNTS = {
           </td>
           <td>
             <div style="font-size:11.5px">${mapLbl}</div>
-            <div class="text-muted mono" style="font-size:10.5px">Goback: ${gbInfo} · ${rt.ram_mb || 0}MB</div>
+            <div class="text-muted mono" style="font-size:10.5px">Goback: ${gbInfo}${customPin} · ${rt.ram_mb || 0}MB</div>
           </td>
           <td>
             <span class="badge ${statusCls}">${FMT.esc(rt.status_text || rt.status || "stopped")}</span>

@@ -339,6 +339,10 @@ pub struct SessionState {
     pub last_power_seen: i64,
     pub reset_point_count: u32,
     pub last_reset_point_ms: i64,
+    pub last_attack_sent_ms: i64,
+    pub last_hit_confirm_ms: i64,
+    pub last_attack_mob_ids: Vec<u8>,
+    pub mobs_killed: u64,
 }
 
 impl Default for SessionState {
@@ -441,6 +445,10 @@ impl Default for SessionState {
             last_power_seen: 0,
             reset_point_count: 0,
             last_reset_point_ms: 0,
+            last_attack_sent_ms: 0,
+            last_hit_confirm_ms: 0,
+            last_attack_mob_ids: Vec::new(),
+            mobs_killed: 0,
         }
     }
 }

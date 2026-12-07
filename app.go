@@ -17,9 +17,10 @@ type sseMessage struct {
 }
 
 type App struct {
-	Store          *store.Store
-	Manager        *manager.Manager
-	webPortOverride int
+	Store              *store.Store
+	Manager            *manager.Manager
+	webPortOverride    int
+	socketPortOverride int
 
 	subMu        sync.RWMutex
 	subs         map[chan sseMessage]struct{}
@@ -33,18 +34,17 @@ func NewApp(dataDir string, webPortOverride, socketPortOverride int) (*App, erro
 	if err != nil {
 		return nil, err
 	}
-	if socketPortOverride > 0 {
-		cfg := st.GetSettings()
-		cfg.SocketPort = socketPortOverride
-		_, _ = st.SaveSettings(cfg)
-	}
 	app := &App{
-		Store:           st,
-		webPortOverride: webPortOverride,
-		subs:            make(map[chan sseMessage]struct{}),
-		stopCh:          make(chan struct{}),
+		Store:              st,
+		webPortOverride:    webPortOverride,
+		socketPortOverride: socketPortOverride,
+		subs:               make(map[chan sseMessage]struct{}),
+		stopCh:             make(chan struct{}),
 	}
 	app.Manager = manager.New(st, app.handleEvent)
+	if socketPortOverride > 0 {
+		app.Manager.SetSocketPortOverride(socketPortOverride)
+	}
 	return app, nil
 }
 

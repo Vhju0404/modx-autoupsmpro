@@ -1,33 +1,30 @@
-# Hướng Dẫn Sử Dụng Nhanh — Auto Up SM & Vàng Pro v2.5.0
+# Hướng Dẫn Sử Dụng Nhanh — Tool Up Vàng & Up Sức Mạnh Pro v2.5.0
 
-## 1. Khởi Chạy
-1. Mở `ModX_HTeam_AutoUpSMPro.exe`.
-2. Trình duyệt Web QLTK sẽ tự mở tại `http://127.0.0.1:20309` (có icon ở khay hệ thống góc phải Windows).
+## 1. Giải Nén & Khởi Chạy
+1. Chuột phải vào file `ModX_HTeam_AutoUpSMPro_v250_Public.zip` → chọn **Extract All (Giải nén)** ra thư mục riêng (vd `C:\ModX_UpVangUpSM\`) — không chạy trực tiếp trong WinRAR.
+2. Mở `ModX_HTeam_AutoUpSMPro.exe`.
+3. Web QLTK sẽ tự mở tại `http://127.0.0.1:20309` (thu gọn xuống khay hệ thống khi đóng tab trình duyệt, dàn acc vẫn treo bình thường).
 
-## 2. Thêm Tài Khoản & Chọn Chế Độ Chạy
-- Vào tab **Tài Khoản** -> bấm **+ Thêm Acc** hoặc **📥 Nhập Nhiều** (`user|pass|sv1`).
-- Bấm **👁 Chạy Hiện** để mở cửa sổ game trực quan (`NroClient250.exe`) hoặc **👻 Chạy Ẩn** để treo siêu nhẹ bằng `Rust IOCP` (`nro-swarm.exe`).
-- Có thể bấm nút **👁 / 👻** trên từng dòng acc để chuyển nóng giữa chế độ soi trực tiếp và chạy ẩn.
+## 2. Thêm Tài Khoản & Chuyển Nóng Hiện ⇄ Ẩn Tab
+- Tab **Tài Khoản** → bấm **+ Thêm Acc** hoặc **📥 Nhập Nhiều** (`user|pass|sv1`).
+- Bấm **👁 Chạy Hiện** để mở cửa sổ game trực quan (`.NET 10 Win32`, ~13 MB RAM) hoặc **👻 Chạy Ẩn** để treo siêu nhẹ bằng `Rust IOCP` (`nro-swarm.exe`, ~1 MB RAM/acc, 0% GPU).
+- Bấm nút **👁 / 👻** ngay trên từng dòng acc để **chuyển nóng 1-click** giữa soi trực tiếp và chạy ẩn bất kỳ lúc nào.
 
-## 3. Cấu Hình Train Mượt, Combo & Goback
-- Vào tab **Train & Combo Pro**:
-  - **Chọn Map Up** từ danh sách hoặc nhập tay ID map; để **Khu = -1** để tự chọn khu vắng & tự tách khu liên acc.
-  - Chọn **Dùng TĐLT** (đứng xả toàn map max tốc như Mod PC, bật thêm *Tự qua Santa mua TĐLT*) hoặc **Up Chay** (không cần TĐLT).
-  - Chọn **Nhịp đánh Chuẩn Mod PC** để đánh mượt không miss / không kick, hoặc **Turbo** khi mạng khỏe.
-  - Bật **Xóa hoạt ảnh skill** để xả gói nhanh nhất có thể.
-  - Chọn **Tùy chọn Combo** và tick các chiêu trong bảng **27 Skill 3 hành tinh**.
-  - Bật **Goback** và bấm nút **📍** ở tab Tài Khoản khi acc đang đứng đúng vị trí đẹp để khóa tọa độ `(Map, Khu, X, Y)`.
-- Bấm **💾 Lưu & Đồng Bộ Ngay** — thay đổi có hiệu lực ngay lập tức không cần tắt game.
+## 3. Cấu Hình Up Vàng, Up SM, AIMD Auto-Tuner & Goback
+- Tab **Train & Combo Pro**:
+  - **Chọn Map Up** (đủ 165+ map NRO); để **Khu = -1** để tự vào khu vắng & tự tách khu liên acc.
+  - **Loại quái tàn sát**: chọn **Cả 2 (Quái Đất + Quái Bay)**, **Chỉ Quái Dưới Đất**, hoặc **Chỉ Quái Bay**.
+  - **Chế độ đánh**: **TĐLT** (blink 0 hoạt ảnh tàn sát cả khu + tự mua TĐLT tại Santa) hoặc **Up Chay** (lướt cụm quái mượt không cần TĐLT).
+  - **Nhịp đánh**: khuyên dùng **Auto (AIMD tự dò sát trần server)** cho cả 3 hành tinh; hoặc chọn **Chuẩn Mod PC** (`≥415ms`) / **Turbo** (`≥390ms`).
+  - **Combo 27 Skill 3 Hành Tinh**: tick chiêu muốn dùng (đặc biệt acc **Namek** có học `#7 Trị thương` đã có sẵn cơ chế ẩn tự buff hồi HP/KI bất tử không cần tick!).
+  - **Goback tọa độ**: bật **Goback** và bấm nút **📍** tại tab Tài Khoản khi acc đứng đúng bãi đẹp để khóa `(Map, Khu, X, Y)`.
+- Bấm **💾 Lưu & Đồng Bộ Ngay** — toàn bộ acc đang treo nhận cấu hình tức thì không cần tắt game.
 
-## 4. Cài Đặt FlashProxy Xoay (`flashproxy.io`) & Captcha
-- Tab **Proxy & FlashProxy**:
-  - Chọn **Chế độ Proxy mặc định = FlashProxy Xoay**.
-  - Dán Key FlashProxy (`user:pass` hoặc `lite.flashproxy.io:9696:user:pass`), chọn gói **Lite / Premium / Adam** và quốc gia (`VN`).
-  - Bấm **🧪 Test Live IP** để kiểm tra IP công khai, rồi bấm **💾 Lưu FlashProxy**.
-  - Khi cần đổi IP mới ngay lập tức (0s cooldown): bấm **🔄** trên từng acc hoặc **🔄 Xoay Toàn Dàn**.
-- Tab **Cài Đặt & Captcha**:
-  - Dán **API Key Captcha**, bấm **🧪 Test API Key** (không tốn lượt giải), rồi bấm **💾 Lưu**. Các acc đang gặp Captcha sẽ tự động được giải ngay.
+## 4. Hút Vàng, Mua Thỏi Vàng, Proxy & Captcha
+- Bật **Tự hút Vàng / Ngọc / SKH / Đồ sao**, **Tự cất rương / Bán rác** và **Tự mua Thỏi Vàng (457)** để cày vàng 24/7 không tràn xu.
+- Tab **Proxy & FlashProxy**: nhập Proxy tĩnh hoặc Key FlashProxy xoay 0s, bấm **🧪 Test Live IP** rồi lưu.
+- Tab **Cài Đặt & Captcha**: dán API Key Captcha (mặc định `antibug.online`), bấm **🧪 Test API Key** rồi lưu.
 
-## 5. Theo Dõi Thống Kê & Máy Tính Dự Báo
-- Tab **Thống Kê & Tính Toán** hiển thị live `SM/h`, `Vàng/h`, `Đòn/phút`, `ETA`.
-- Bấm **⚡ Lấy Tốc Độ Live Từ Dàn** trong **Máy Tính Dự Báo** để tính chính xác bao lâu nữa đạt mốc Sức Mạnh / Thỏi Vàng mục tiêu.
+## 5. Theo Dõi Live & Máy Tính Dự Báo
+- Tab **Thống Kê & Tính Toán** hiển thị trực tiếp `SM/h`, `Vàng/h`, `Đòn/phút`, `% chính xác`, `ETA` đạt mục tiêu Sức Mạnh / Vàng.
+- Hỗ trợ kỹ thuật / Proxy: Zalo Admin **0961.916.167** · Cổng tải chính thức **https://antibug.online**.

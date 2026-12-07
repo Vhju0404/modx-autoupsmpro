@@ -2,7 +2,9 @@ use std::io;
 use std::sync::Arc;
 
 use crate::proto::codec::{Packet, Reader};
-use crate::proto::rx_map::{handle_map_info, parse_load_point, parse_other_char, read_item_array, recount_potions};
+use crate::proto::rx_map::{
+    handle_map_info, handle_mob_packet, parse_load_point, parse_other_char, read_item_array, recount_potions,
+};
 use crate::proto::rx_static::{parse_item_new, parse_tile_set};
 use crate::proto::rx_world::{handle_not_map, handle_sub_command, maybe_send_client_ok};
 use crate::proto::tx;
@@ -539,78 +541,14 @@ fn dispatch_inner(
             if delta > 0 {
                 st.last_exp_ms = now_ms;
                 st.last_power_seen = st.power;
-            }
-        }
-        -9 => {
-            let idx = rd.read_u8()? as usize;
-            let hp = rd.read_i64()?;
-            if let Some(m) = st.mobs.get_mut(idx) {
-                m.hp = hp;
-                if hp <= 0 {
-                    m.is_die = true;
-                    m.status = 0;
+                // Chỉ dùng EXP làm ACK cho skill diện rộng không ghi mob_id; skill chỉ mục tiêu xác nhận thẳng qua -9/-12/45 (tránh MobMe làm nhiễu)
+                if st.last_attack_mob_ids.is_empty() && st.last_attack_sent_ms > 0 && now_ms - st.last_attack_sent_ms <= 650 {
+                    st.last_hit_confirm_ms = now_ms;
                 }
             }
         }
-        -12 => {
-            let idx = rd.read_u8()? as usize;
-            let (mx, my) = if let Some(m) = st.mobs.get_mut(idx) {
-                m.hp = 0;
-                m.is_die = true;
-                m.status = 0;
-                (m.x, m.y)
-            } else {
-                (0, 0)
-            };
-            if rd.remaining() >= 9 {
-                let _dmg = rd.read_i64()?;
-                let _crit = rd.read_bool()?;
-                if let Ok(cnt) = rd.read_u8() {
-                    for _ in 0..cnt {
-                        let imid = rd.read_i16()?;
-                        let tid = rd.read_i16()?;
-                        let ix = rd.read_i16()?;
-                        let iy = rd.read_i16()?;
-                        let pid = rd.read_i32()?;
-                        st.items.push(ItemMapState {
-                            item_map_id: imid,
-                            template_id: tid,
-                            x: if ix != 0 { ix } else { mx },
-                            y: if iy != 0 { iy } else { my },
-                            player_id: pid,
-                        });
-                    }
-                }
-            }
-        }
-        -75 => {
-            let idx = rd.read_u8()? as usize;
-            let lvl_boss = rd.read_i8()?;
-            if let Some(m) = st.mobs.get_mut(idx) {
-                m.level_boss = lvl_boss;
-            }
-        }
-        -13 => {
-            let idx = rd.read_u8()? as usize;
-            let _sys = rd.read_i8()?;
-            let lvl_boss = rd.read_i8()?;
-            let hp = rd.read_i64()?;
-            if let Some(m) = st.mobs.get_mut(idx) {
-                m.level_boss = lvl_boss;
-                m.x = m.x_first;
-                m.y = m.y_first;
-                m.hp = hp;
-                m.max_hp = hp;
-                m.status = 5;
-                m.is_die = false;
-            }
-        }
-        -11 => {
-            let _idx = rd.read_u8()?;
-            let dmg_hp = rd.read_i64()?;
-            let dmg_mp = rd.read_i64().unwrap_or(0);
-            st.hp = (st.hp - dmg_hp).max(0);
-            st.mp = (st.mp - dmg_mp).max(0);
+        -9 | 45 | -12 | -75 | -13 | -11 | -10 => {
+            handle_mob_packet(pkt.cmd, &mut rd, st, now_ms)?;
         }
         68 => {
             let imid = rd.read_i16()?;

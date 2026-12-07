@@ -6,3 +6,4 @@ pub mod goback;
 pub mod profile;
 pub mod shop_bag;
 pub mod stats;
+pub mod tuner;

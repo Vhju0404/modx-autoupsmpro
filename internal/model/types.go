@@ -100,6 +100,10 @@ type TrainStats struct {
 	GainedGoldBars    int     `json:"gained_gold_bars"`
 	TotalHits         int64   `json:"total_hits"`
 	HitsPerMin        float64 `json:"hits_per_min"`
+	MobsKilled        int64   `json:"mobs_killed"`
+	MobsPerMin        float64 `json:"mobs_per_min"`
+	HitAccuracyPct    float64 `json:"hit_accuracy_pct"`
+	EffectiveCdMs     int64   `json:"effective_cd_ms"`
 	Deaths            int     `json:"deaths"`
 	Relogs            int     `json:"relogs"`
 	LootSKH           int     `json:"loot_skh"`
@@ -127,15 +131,16 @@ type Settings struct {
 	MaxPlayersZone  int    `json:"max_players_zone"`   // Mặc định 3
 	AutoSplitZones  bool   `json:"auto_split_zones"`   // Tự tách khu giữa các acc cùng SV & Map
 	SkipSuperMob    bool   `json:"skip_super_mob"`     // Bỏ qua Siêu Quái
+	MobKindFilter   string `json:"mob_kind_filter"`    // "all" (cả 2) | "ground" (chỉ quái đất) | "fly" (chỉ quái bay)
 	MinMobHP        int64  `json:"min_mob_hp"`         // Lọc HP quái tối thiểu (0 = tắt)
 	MaxMobHP        int64  `json:"max_mob_hp"`         // Lọc HP quái tối đa (0 = tắt)
 	TargetMobName   string `json:"target_mob_name"`    // Lọc đánh theo tên quái (rỗng = mọi quái)
 
 	// 2. Chế độ Train mượt & Combo 27 Skill
 	TrainMode          string  `json:"train_mode"`            // "tdlt" (dùng TĐLT) | "chay" (up chay không TĐLT)
-	TeleToMobTDLT      bool    `json:"tele_to_mob_tdlt"`      // Mặc định false (đứng xả toàn map max tốc như Mod PC)
+	TeleToMobTDLT      bool    `json:"tele_to_mob_tdlt"`      // Mặc định true: blink 1 gói không hoạt ảnh tàn sát cả khu (false = đứng 1 chỗ)
 	FastAttackNoAnim   bool    `json:"fast_attack_no_anim"`   // Xóa hoạt ảnh skillPaint, bắn thẳng gói
-	AttackPaceMode     string  `json:"attack_pace_mode"`      // "safe_pc" (max 415ms, cd*1.2) | "turbo" (max 320ms, cd+10)
+	AttackPaceMode     string  `json:"attack_pace_mode"`      // "auto" (AIMD tự dò sát trần) | "safe_pc" (max 415ms, cd*1.2) | "turbo" (max 390ms, cd*1.1)
 	AttackSkillMode    string  `json:"attack_skill_mode"`     // "punch_only" | "melee_only" | "all" | "slots"
 	AttackSkillSlots   string  `json:"attack_skill_slots"`    // Fallback ô phím "1,2"
 	AttackSkillIDs     []int   `json:"attack_skill_ids"`      // Danh sách Template ID 27 skill 3 hành tinh
@@ -233,14 +238,15 @@ func DefaultSettings() Settings {
 		MaxPlayersZone: 3,
 		AutoSplitZones: true,
 		SkipSuperMob:   true,
+		MobKindFilter:  "all",
 		MinMobHP:       0,
 		MaxMobHP:       0,
 		TargetMobName:  "",
 
 		TrainMode:        "tdlt",
-		TeleToMobTDLT:    false,
+		TeleToMobTDLT:    true,
 		FastAttackNoAnim: true,
-		AttackPaceMode:   "safe_pc",
+		AttackPaceMode:   "auto",
 		AttackSkillMode:  "melee_only",
 		AttackSkillSlots: "1",
 		AttackSkillIDs:   []int{0, 2, 4, 17},

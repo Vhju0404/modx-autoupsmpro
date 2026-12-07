@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::bot::profile::{TrainProfile, ICON_TDLT_BUFF, ITEM_GOLD_BAR};
 use crate::bot::stats::TrainStatsTracker;
+use crate::bot::tuner::AutoPacer;
 use crate::proto::codec::Packet;
 use crate::proto::tx;
 use crate::state::{ItemSlot, MobState, SessionState};
@@ -15,15 +16,7 @@ pub const SLOW_EXTRA_CD_IDS: &[i8] = &[7, 18, 20, 22, 23];
 
 /// Chuẩn hồi chiêu giống hệt Mod PC & C# UpSmProCombatHelper.ComputeSkillCooldownMs.
 pub fn compute_skill_cooldown_ms(tpl_id: i8, base_cd_ms: i32, pace_mode: &str) -> i64 {
-    let cd = (base_cd_ms.max(0)) as i64;
-    if SLOW_EXTRA_CD_IDS.contains(&tpl_id) {
-        return cd + 500;
-    }
-    if pace_mode.eq_ignore_ascii_case("turbo") {
-        (cd + 10).max(320)
-    } else {
-        (cd * 6 / 5).max(415)
-    }
+    AutoPacer::default().compute_cooldown_ms(tpl_id, base_cd_ms, pace_mode)
 }
 
 pub fn is_tdlt_active(st: &SessionState, now_ms: i64) -> bool {
@@ -31,6 +24,16 @@ pub fn is_tdlt_active(st: &SessionState, now_ms: i64) -> bool {
 }
 
 pub fn is_skill_ready(st: &SessionState, meta: &SkillMeta, pace_mode: &str, now_ms: i64) -> bool {
+    is_skill_ready_with_pacer(st, meta, pace_mode, &AutoPacer::default(), now_ms)
+}
+
+pub fn is_skill_ready_with_pacer(
+    st: &SessionState,
+    meta: &SkillMeta,
+    pace_mode: &str,
+    pacer: &AutoPacer,
+    now_ms: i64,
+) -> bool {
     if meta.template_id == 10 || meta.template_id == 11 {
         if st.mp < st.mp_max / 100 {
             return false;
@@ -47,12 +50,20 @@ pub fn is_skill_ready(st: &SessionState, meta: &SkillMeta, pace_mode: &str, now_
     } else if st.mp < (meta.mana_use as i64) {
         return false;
     }
-    let last = st.skill_last_use_ms.get(&meta.skill_id).copied().unwrap_or(0);
-    let cd = compute_skill_cooldown_ms(meta.template_id, meta.cooldown_ms, pace_mode);
+    let Some(&last) = st.skill_last_use_ms.get(&meta.skill_id) else {
+        return true;
+    };
+    let cd = pacer.compute_cooldown_ms(meta.template_id, meta.cooldown_ms, pace_mode);
     now_ms - last >= cd
 }
 
-pub fn pick_attack_skill(st: &SessionState, p: &TrainProfile, world: &Arc<SharedWorld>, now_ms: i64) -> Option<SkillMeta> {
+pub fn pick_attack_skill(
+    st: &SessionState,
+    p: &TrainProfile,
+    world: &Arc<SharedWorld>,
+    pacer: &AutoPacer,
+    now_ms: i64,
+) -> Option<SkillMeta> {
     let meta_guard = world.meta.read().ok()?;
     let mode = p.attack_skill_mode.as_str();
     let use_id_filter = mode == "slots" && !p.attack_skill_ids.is_empty();
@@ -81,7 +92,7 @@ pub fn pick_attack_skill(st: &SessionState, p: &TrainProfile, world: &Arc<Shared
             }
             _ => MELEE_SKILL_IDS.contains(&tid),
         };
-        if !allowed || !is_skill_ready(st, sk, &p.attack_pace_mode, now_ms) {
+        if !allowed || !is_skill_ready_with_pacer(st, sk, &p.attack_pace_mode, pacer, now_ms) {
             continue;
         }
         let mut score = (sk.max_fight as i32) * 100 - sk.cooldown_ms / 50;
@@ -99,10 +110,13 @@ pub fn pick_attack_skill(st: &SessionState, p: &TrainProfile, world: &Arc<Shared
     if let Some((_, sk)) = best {
         return Some(sk);
     }
+    if use_id_filter {
+        return None;
+    }
     // Fallback về đấm cơ bản
     for sid in &st.skill_ids {
         if let Some(sk) = meta_guard.skills.get(sid) {
-            if PUNCH_SKILL_IDS.contains(&sk.template_id) && is_skill_ready(st, sk, &p.attack_pace_mode, now_ms) {
+            if PUNCH_SKILL_IDS.contains(&sk.template_id) && is_skill_ready_with_pacer(st, sk, &p.attack_pace_mode, pacer, now_ms) {
                 return Some(sk.clone());
             }
         }
@@ -110,12 +124,67 @@ pub fn pick_attack_skill(st: &SessionState, p: &TrainProfile, world: &Arc<Shared
     None
 }
 
+/// Phân loại quái TeaMobi v250 (Mob.cs): TYPE_BAY=4, TYPE_BAY_DAU=5; còn lại (0..3) là quái dưới đất.
+pub fn is_fly_mob_type(mob_type: i8) -> bool {
+    matches!(mob_type, 4 | 5)
+}
+
+pub fn matches_mob_kind(mob_type: i8, filter: &str) -> bool {
+    if filter.eq_ignore_ascii_case("fly") {
+        is_fly_mob_type(mob_type)
+    } else if filter.eq_ignore_ascii_case("ground") {
+        !is_fly_mob_type(mob_type)
+    } else {
+        true
+    }
+}
+
+pub fn is_fly_mob(m: &MobState, world: &Arc<SharedWorld>) -> bool {
+    is_fly_mob_type(world.mob_type(m.template_id))
+}
+
+pub fn pick_range_reference_skill(st: &SessionState, p: &TrainProfile, world: &Arc<SharedWorld>) -> Option<SkillMeta> {
+    let meta_guard = world.meta.read().ok()?;
+    let mode = p.attack_skill_mode.as_str();
+    let use_id_filter = mode == "slots" && !p.attack_skill_ids.is_empty();
+    let slot_indices = parse_slots(&p.attack_skill_slots);
+
+    for (idx, sid) in st.skill_ids.iter().enumerate() {
+        let Some(sk) = meta_guard.skills.get(sid) else { continue };
+        let tid = sk.template_id;
+        if SUPPORT_SKILL_IDS.contains(&tid) {
+            continue;
+        }
+        if sk.skill_type != 1 && sk.skill_type != 4 && tid != 10 && tid != 11 {
+            continue;
+        }
+        let allowed = match mode {
+            "punch_only" => PUNCH_SKILL_IDS.contains(&tid),
+            "melee_only" => MELEE_SKILL_IDS.contains(&tid),
+            "all" => true,
+            "slots" => {
+                if use_id_filter {
+                    p.attack_skill_ids.contains(&tid)
+                } else {
+                    slot_indices.contains(&(idx + 1))
+                }
+            }
+            _ => MELEE_SKILL_IDS.contains(&tid),
+        };
+        if allowed {
+            return Some(sk.clone());
+        }
+    }
+    None
+}
+
+/// Tầm đánh chuẩn TeaMobi v250 khớp GameScr.cs:2427 (dx/dy thật trừ biên an toàn, không phồng 5/3 gây đánh hụt).
 pub fn effective_skill_range(sk: &SkillMeta) -> (i16, i16) {
-    let mut rx = if sk.dx > 0 { ((sk.dx as i32) * 5 / 3).clamp(52, 340) as i16 } else { 56 };
-    let mut ry = if sk.dy > 0 { ((sk.dy as i32) * 5 / 3).clamp(52, 220) as i16 } else { 56 };
-    if PUNCH_SKILL_IDS.contains(&sk.template_id) {
-        rx = rx.min(58);
-        ry = ry.min(58);
+    let mut rx = if sk.dx > 0 { (sk.dx as i32 - 8).clamp(44, 280) as i16 } else { 48 };
+    let mut ry = if sk.dy > 0 { (sk.dy as i32 - 6).clamp(44, 160) as i16 } else { 48 };
+    if matches!(sk.template_id, 0 | 2 | 4) {
+        rx = rx.min(54);
+        ry = ry.min(54);
     }
     (rx, ry)
 }
@@ -125,6 +194,9 @@ pub fn is_mob_allowed(m: &MobState, p: &TrainProfile, world: &Arc<SharedWorld>) 
         return false;
     }
     if p.skip_super_mob && m.level_boss > 0 {
+        return false;
+    }
+    if !matches_mob_kind(world.mob_type(m.template_id), &p.mob_kind_filter) {
         return false;
     }
     let max_hp = if m.max_hp > 0 { m.max_hp } else { m.hp };
@@ -144,32 +216,71 @@ pub fn is_mob_allowed(m: &MobState, p: &TrainProfile, world: &Arc<SharedWorld>) 
     true
 }
 
-pub fn pick_best_mob<'a>(st: &SessionState, mobs: &[&'a MobState]) -> Option<&'a MobState> {
+pub fn has_any_mob_in_range(st: &SessionState, mobs: &[&MobState], rx: i16, ry: i16) -> bool {
+    mobs.iter().any(|m| (st.cx - m.x).abs() <= rx && (st.cy - m.y).abs() <= ry)
+}
+
+fn count_neighbors(center: &MobState, mobs: &[&MobState], rx: i16, ry: i16) -> i64 {
     mobs.iter()
+        .filter(|o| (o.x - center.x).abs() <= rx && (o.y - center.y).abs() <= ry)
+        .count() as i64
+}
+
+pub fn pick_best_mob<'a>(
+    st: &SessionState,
+    mobs: &[&'a MobState],
+    rx: i16,
+    ry: i16,
+    tdlt_instant_blink: bool,
+) -> Option<&'a MobState> {
+    // Pha 1: Ưu tiên quái ĐANG TRONG TẦM ĐÁNH (0 bước di chuyển, ăn cụm đông + dứt điểm quái mất máu)
+    let in_range = mobs
+        .iter()
         .copied()
-        .min_by_key(|m| (st.cx - m.x).abs() as i32 + (st.cy - m.y).abs() as i32)
+        .filter(|m| (st.cx - m.x).abs() <= rx && (st.cy - m.y).abs() <= ry)
+        .max_by_key(|m| {
+            let cluster = count_neighbors(m, mobs, rx, ry);
+            let hp_bonus = if m.max_hp > 0 && m.hp < m.max_hp { 150 } else { 0 };
+            let dist = (st.cx - m.x).abs() as i64 + (st.cy - m.y).abs() as i64;
+            cluster * 500 + hp_bonus - dist
+        });
+    if in_range.is_some() {
+        return in_range;
+    }
+
+    // Pha 2: Hết quái trong tầm -> quét mượt theo cụm gần nhất (không blink bật qua lại 700px khắp map)
+    mobs.iter().copied().max_by_key(|m| {
+        let dist = (st.cx - m.x).abs() as i64 + (st.cy - m.y).abs() as i64;
+        let cluster = count_neighbors(m, mobs, rx, ry);
+        if tdlt_instant_blink {
+            cluster * 320 - dist
+        } else {
+            cluster * 90 - dist
+        }
+    })
 }
 
 pub fn compute_cluster_stand_x(primary: &MobState, mobs: &[&MobState], range_x: i16) -> i16 {
     if mobs.len() <= 1 {
         return primary.x;
     }
-    let span = ((range_x as i32) * 2).clamp(100, 320);
+    let safe_range = (range_x - 8).max(16);
+    let span = ((safe_range as i32) * 2).clamp(80, 280);
     let mut sum_x: i64 = primary.x as i64;
     let mut count: i64 = 1;
     for m in mobs {
         if m.mob_id == primary.mob_id {
             continue;
         }
-        if ((m.x - primary.x).abs() as i32) <= span && (m.y - primary.y).abs() <= 96 {
+        if ((m.x - primary.x).abs() as i32) <= span && (m.y - primary.y).abs() <= 72 {
             sum_x += m.x as i64;
             count += 1;
         }
     }
     let mut center = (sum_x / count) as i16;
     let diff = center - primary.x;
-    if diff.abs() > range_x {
-        center = primary.x + diff.signum() * range_x;
+    if diff.abs() > safe_range {
+        center = primary.x + diff.signum() * safe_range;
     }
     center
 }
@@ -192,12 +303,16 @@ pub fn fire_fast_attack(
     if sk.skill_type == 4 {
         out_pkts.push(tx::new_skill_not_focus(sk.template_id, st.cx, st.cy, st.cdir, primary.x, primary.y));
         st.skill_last_use_ms.insert(sk.skill_id, now_ms);
+        st.last_attack_sent_ms = now_ms;
+        st.last_attack_mob_ids.clear();
         st.total_hits += 1;
         return;
     }
     if sk.template_id == 10 || sk.template_id == 11 {
         out_pkts.push(tx::skill_not_focus(4));
         st.skill_last_use_ms.insert(sk.skill_id, now_ms);
+        st.last_attack_sent_ms = now_ms;
+        st.last_attack_mob_ids.clear();
         st.total_hits += 1;
         return;
     }
@@ -215,7 +330,7 @@ pub fn fire_fast_attack(
             if m.mob_id == primary.mob_id {
                 continue;
             }
-            if !tdlt_wide && ((m.x - st.cx).abs() > rx + 40 || (m.y - st.cy).abs() > ry + 40) {
+            if !tdlt_wide && ((m.x - st.cx).abs() > rx + 8 || (m.y - st.cy).abs() > ry + 6) {
                 continue;
             }
             ids.push(m.mob_id);
@@ -224,6 +339,8 @@ pub fn fire_fast_attack(
 
     out_pkts.push(tx::attack_mobs(&ids, st.cdir));
     st.skill_last_use_ms.insert(sk.skill_id, now_ms);
+    st.last_attack_sent_ms = now_ms;
+    st.last_attack_mob_ids = ids;
     st.total_hits += 1;
 }
 
@@ -233,12 +350,18 @@ pub fn try_pick_item(
     world: &Arc<SharedWorld>,
     stats: &mut TrainStatsTracker,
     tdlt_active: bool,
+    has_mob_in_range: bool,
     out_pkts: &mut Vec<Packet>,
 ) -> Option<String> {
     if st.free_bag_slots() == 0 {
         return None;
     }
-    let max_dist = if tdlt_active { 10_000 } else { 120 };
+    let normal_max_dist = if tdlt_active {
+        if has_mob_in_range { 180 } else { 10_000 }
+    } else {
+        120
+    };
+    let rare_max_dist = if tdlt_active { 10_000 } else { 120 };
     let mut best: Option<(i16, i32, bool, bool, String)> = None;
 
     for it in &st.items {
@@ -261,7 +384,8 @@ pub fn try_pick_item(
             continue;
         }
         let d = (st.cx - it.x).abs() as i32 + (st.cy - it.y).abs() as i32;
-        if d > max_dist {
+        let limit = if is_rare || is_gem { rare_max_dist } else { normal_max_dist };
+        if d > limit {
             continue;
         }
         let replace = match &best {
@@ -295,6 +419,73 @@ pub fn item_star_count(it: &ItemSlot) -> i32 {
     it.options.iter().find(|o| o.id == 107).map(|o| o.param).unwrap_or(0)
 }
 
+pub fn step_tdlt_blink(
+    st: &mut SessionState,
+    last_move_ms: &mut i64,
+    dst_x: i16,
+    dst_y: i16,
+    snap_floor: bool,
+    now_ms: i64,
+    out_pkts: &mut Vec<Packet>,
+) -> bool {
+    let blink_paused = st.reset_point_count >= 2 && now_ms - st.last_reset_point_ms < 8_000;
+    if blink_paused {
+        return step_move_bounded(st, last_move_ms, dst_x, dst_y, 108, snap_floor, now_ms, out_pkts);
+    }
+    if now_ms - *last_move_ms < 90 {
+        return false;
+    }
+    *last_move_ms = now_ms;
+    let max_w = st.map_grid.as_ref().map(|g| g.pxw().saturating_sub(24).max(24)).unwrap_or(2400);
+    let max_h = st.map_grid.as_ref().map(|g| g.pxh().saturating_sub(24).max(24)).unwrap_or(1200);
+    let nx = dst_x.clamp(24, max_w);
+    let mut ny = dst_y.clamp(24, max_h);
+    if snap_floor {
+        if let Some(grid) = &st.map_grid {
+            ny = grid.find_floor_y(&st.tile_types, nx, ny);
+        }
+    }
+    st.cdir = if nx >= st.cx { 1 } else { -1 };
+    st.cx = nx;
+    st.cy = ny;
+    st.cx_send = nx;
+    st.cy_send = ny;
+    out_pkts.push(tx::char_move(!snap_floor, nx, Some(ny)));
+    true
+}
+
+pub fn step_move_bounded(
+    st: &mut SessionState,
+    last_move_ms: &mut i64,
+    dst_x: i16,
+    dst_y: i16,
+    max_hop: i16,
+    snap_floor: bool,
+    now_ms: i64,
+    out_pkts: &mut Vec<Packet>,
+) -> bool {
+    if now_ms - *last_move_ms < 95 {
+        return false;
+    }
+    *last_move_ms = now_ms;
+    let dx = (dst_x - st.cx).clamp(-max_hop, max_hop);
+    let dy = (dst_y - st.cy).clamp(-max_hop, max_hop);
+    let nx = (st.cx + dx).max(24);
+    let mut ny = (st.cy + dy).max(24);
+    if snap_floor {
+        if let Some(grid) = &st.map_grid {
+            ny = grid.find_floor_y(&st.tile_types, nx, ny);
+        }
+    }
+    st.cdir = if nx >= st.cx { 1 } else { -1 };
+    st.cx = nx;
+    st.cy = ny;
+    st.cx_send = nx;
+    st.cy_send = ny;
+    out_pkts.push(tx::char_move(!snap_floor, nx, Some(ny)));
+    true
+}
+
 fn parse_slots(raw: &str) -> Vec<usize> {
     let mut out = Vec::new();
     for tok in raw.split(|c: char| c == ',' || c == ';' || c.is_whitespace()) {
@@ -319,6 +510,39 @@ mod tests {
         assert_eq!(compute_skill_cooldown_ms(0, 300, "safe_pc"), 415);
         assert_eq!(compute_skill_cooldown_ms(1, 1000, "safe_pc"), 1200);
         assert_eq!(compute_skill_cooldown_ms(7, 5000, "safe_pc"), 5500);
-        assert_eq!(compute_skill_cooldown_ms(0, 300, "turbo"), 320);
+        assert_eq!(compute_skill_cooldown_ms(0, 300, "turbo"), 390);
+    }
+
+    #[test]
+    fn mob_kind_filter_distinguishes_fly_and_ground() {
+        assert!(is_fly_mob_type(4));
+        assert!(is_fly_mob_type(5));
+        assert!(!is_fly_mob_type(1));
+        assert!(matches_mob_kind(4, "fly"));
+        assert!(!matches_mob_kind(1, "fly"));
+        assert!(matches_mob_kind(1, "ground"));
+        assert!(!matches_mob_kind(5, "ground"));
+        assert!(matches_mob_kind(4, "all"));
+        assert!(matches_mob_kind(1, "all"));
+    }
+
+    #[test]
+    fn pick_best_mob_prefers_in_range_then_densest_cluster_for_tdlt() {
+        let mut st = SessionState::default();
+        st.cx = 100;
+        st.cy = 360;
+        let m_far_solo = MobState { mob_id: 1, template_id: 1, hp: 1000, max_hp: 1000, x: 400, y: 360, x_first: 400, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
+        let m_cluster_a = MobState { mob_id: 2, template_id: 1, hp: 1000, max_hp: 1000, x: 900, y: 360, x_first: 900, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
+        let m_cluster_b = MobState { mob_id: 3, template_id: 1, hp: 1000, max_hp: 1000, x: 940, y: 360, x_first: 940, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
+        let m_cluster_c = MobState { mob_id: 4, template_id: 1, hp: 1000, max_hp: 1000, x: 980, y: 360, x_first: 980, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
+        let list = [&m_far_solo, &m_cluster_a, &m_cluster_b, &m_cluster_c];
+        // TĐLT blink -> nhảy thẳng vào cụm 3 con ở 900..980 thay vì con lẻ ở 400
+        let picked = pick_best_mob(&st, &list, 140, 100, true).unwrap();
+        assert!(matches!(picked.mob_id, 2 | 3 | 4));
+        // Nếu có 1 con nằm ngay trong tầm -> ưu tiên dứt điểm luôn không nhảy
+        let m_near = MobState { mob_id: 5, template_id: 1, hp: 500, max_hp: 1000, x: 150, y: 360, x_first: 150, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
+        let list2 = [&m_far_solo, &m_cluster_a, &m_cluster_b, &m_cluster_c, &m_near];
+        let picked2 = pick_best_mob(&st, &list2, 140, 100, true).unwrap();
+        assert_eq!(picked2.mob_id, 5);
     }
 }

@@ -458,7 +458,7 @@ namespace Mod.Core
             me.cp3 = 0;
             if (me.cx == dstX && me.cy == dstY)
             {
-                SuspendPhysicsFor(300L);
+                SuspendPhysicsFor(850L);
                 me.statusMe = 1;
                 if (me.cx != me.cxSend || me.cy != me.cySend)
                     Service.gI().charMove();
@@ -470,7 +470,7 @@ namespace Mod.Core
             me.cx = dstX;
             me.cy = dstY;
             me.statusMe = 1;
-            SuspendPhysicsFor(300L);
+            SuspendPhysicsFor(850L);
             Service.gI().charMove();
             return true;
         }

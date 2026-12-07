@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using Mod.Core;
 using ModKit;
 
@@ -20,6 +21,7 @@ namespace Mod.UpSmPro
 
         public readonly UpSmProConfig Config = new UpSmProConfig();
         public readonly UpSmProStats Stats = new UpSmProStats();
+        public readonly UpSmProAutoTuner AutoTuner = new UpSmProAutoTuner();
         public readonly UpSmProGoback Goback = new UpSmProGoback();
         public readonly UpSmProBossRadar BossRadar = new UpSmProBossRadar();
         public readonly UpSmProComboRunner Combo = new UpSmProComboRunner();
@@ -35,14 +37,51 @@ namespace Mod.UpSmPro
         private long lastBeanAtMs;
         private long lastZoneReqAtMs;
         private long lastZoneSwitchAtMs;
+        private long lastMapLoadAtMs;
+        private int lastZoneListMapId = -1;
+        private long lastZoneListAtMs;
         private long lastBossReportAtMs;
         private long lastAntiAfkAtMs;
         private long lastAttackAtMs;
+        private long lastAttackMonoMs = -1L;
+        private readonly Dictionary<int, long> lastSkillAttackMonoMs = new Dictionary<int, long>();
+        private long lastHitConfirmAtMs;
+        private long lastObservedPower;
+        private int lastTargetMobId = -1;
+        private int sameMobMissCount;
+        private readonly HashSet<int> lastAttackMobIds = new HashSet<int>();
         private long lastLootAtMs;
+        private long wrongZoneSinceAtMs;
+        private bool enteredTargetFarm;
         private long sessionStartedAtMs;
         private BagShopTask activeShopTask = BagShopTask.None;
+        private string lastReportedLoginEvent = "";
+
+        private static long MonoNowMs() => Stopwatch.GetTimestamp() * 1000L / Stopwatch.Frequency;
+
+        /// <summary>Kiểm tra nhịp đánh monotonic: giữ khoảng cách tối thiểu giữa 2 chiêu khác nhau và đúng effCd cho cùng 1 chiêu.</summary>
+        public static bool IsAttackPacedMono(long monoNow, long lastGlobalMono, long lastSkillMono, long minGlobalGap, long effCd)
+        {
+            if (lastGlobalMono >= 0L && monoNow - lastGlobalMono < minGlobalGap)
+                return false;
+            if (lastSkillMono >= 0L && monoNow - lastSkillMono < effCd - 2L)
+                return false;
+            return true;
+        }
 
         public Action<string, string> OnEmitEvent { get; set; }
+
+        public void OnTargetConfigChanged(bool mapChanged)
+        {
+            lastZoneSwitchAtMs = 0;
+            wrongZoneSinceAtMs = 0;
+            AutoTuner.ClearPending();
+            if (mapChanged)
+            {
+                MapRouter.Instance.Cancel();
+                Goback.MarkCoordsReached();
+            }
+        }
 
         public void ResetSession(long nowMs)
         {
@@ -50,16 +89,55 @@ namespace Mod.UpSmPro
             TargetReached = false;
             wasDead = false;
             activeShopTask = BagShopTask.None;
+            lastAttackMobIds.Clear();
+            lastObservedPower = 0;
+            lastAttackMonoMs = -1L;
+            lastSkillAttackMonoMs.Clear();
+            wrongZoneSinceAtMs = 0;
+            enteredTargetFarm = false;
+            AutoTuner.ResetStats();
             Combo.Reset();
             ShopBag.ResetShopState();
         }
 
+        public void OnMobDamaged(int mobId)
+        {
+            long now = Environment.TickCount64;
+            if (lastAttackAtMs > 0 && now - lastAttackAtMs <= 650L
+                && (lastAttackMobIds.Contains(mobId) || (lastAttackMobIds.Count == 0 && BossRadar.CountOtherPlayersInMap() == 0)))
+            {
+                lastHitConfirmAtMs = now;
+            }
+        }
+
+        public void OnMobKilled(int mobId)
+        {
+            long now = Environment.TickCount64;
+            if (lastAttackAtMs > 0 && now - lastAttackAtMs <= 650L
+                && (lastAttackMobIds.Contains(mobId) || (lastAttackMobIds.Count == 0 && BossRadar.CountOtherPlayersInMap() == 0)))
+            {
+                lastHitConfirmAtMs = now;
+                Stats.RecordMobKill();
+            }
+        }
+
         public void OnShopReceived() => ShopBag.OnShopReceived();
+        public void OnZoneListReceived(long nowMs)
+        {
+            lastZoneListMapId = TileMap.mapID;
+            lastZoneListAtMs = nowMs;
+        }
 
         public void OnMapLoaded(int mapId, int zoneId)
         {
             ShopBag.ResetShopState();
             Combo.Reset();
+            AutoTuner.OnZoneChange();
+            lastMapLoadAtMs = Environment.TickCount64;
+            wrongZoneSinceAtMs = 0;
+            lastAttackMobIds.Clear();
+            lastZoneListMapId = -1;
+            lastZoneListAtMs = 0;
             if (mapId >= 0 && mapId != 21 && mapId != 22 && mapId != 23)
             {
                 lastAliveMap = mapId;
@@ -79,16 +157,34 @@ namespace Mod.UpSmPro
                 }
                 return;
             }
+            bool freshList = lastZoneListMapId == TileMap.mapID && lastZoneListAtMs > 0 && nowMs - lastZoneListAtMs < 15_000L;
+            if (!freshList)
+            {
+                if (nowMs - lastZoneReqAtMs >= 1800L)
+                {
+                    lastZoneReqAtMs = nowMs;
+                    GameOps.RequestZoneList();
+                    SetStatus("ZoneScan", "Quét danh sách khu vắng...");
+                }
+                return;
+            }
             int safe = BossRadar.PickSafeZone(TileMap.mapID, TileMap.zoneID, Config.MaxPlayersZone, Config.AvoidFarmZones, nowMs);
+            if (safe < 0)
+            {
+                // Nếu toàn bộ khu đều có người -> chọn khu ít người nhất (ít hơn khu hiện tại)
+                int curPlayers = BossRadar.CountOtherPlayersInMap();
+                safe = BossRadar.PickSafeZone(TileMap.mapID, TileMap.zoneID, curPlayers, Config.AvoidFarmZones, nowMs);
+            }
             if (safe >= 0)
             {
                 if (GameOps.ChangeZone(safe))
                 {
                     lastZoneSwitchAtMs = nowMs;
+                    lastZoneListMapId = -1;
                     SetStatus("ZoneSwitch", $"Đổi khu vắng K{safe}");
                 }
             }
-            else if (nowMs - lastZoneReqAtMs >= 2500L)
+            else if (nowMs - lastZoneReqAtMs >= 8000L)
             {
                 lastZoneReqAtMs = nowMs;
                 GameOps.RequestZoneList();
@@ -106,9 +202,10 @@ namespace Mod.UpSmPro
 
             if (!GameOps.InGame)
             {
-                SetStatus("Connecting", "Đang vào game");
+                ReportPreGameStatus(nowMs);
                 return;
             }
+            lastReportedLoginEvent = "";
 
             Char me = GameOps.Me;
             if (me == null) return;
@@ -121,7 +218,12 @@ namespace Mod.UpSmPro
                 me.cspeed = Config.CharSpeed;
 
             int goldBars = GameOps.CountItemByTemplate(UpSmProConfig.ItemGoldBar);
+            if (lastObservedPower > 0 && me.cPower > lastObservedPower && lastAttackMobIds.Count == 0 && lastAttackAtMs > 0 && nowMs - lastAttackAtMs <= 650L)
+                lastHitConfirmAtMs = nowMs;
+            lastObservedPower = me.cPower;
             Stats.EnsureBaseline(nowMs, me.cPower, me.cTiemNang, me.xu, goldBars);
+            Stats.SyncConfirmedHits(AutoTuner.ConfirmedHits);
+            Stats.UpdatePacerTelemetry(AutoTuner.AccuracyPct, AutoTuner.LastEffectiveCdMs);
 
             bool tdltActive = UpSmProCombatHelper.IsTdltActive();
             ModHost.HudPillText = Stats.BuildHudPill(nowMs, tdltActive);
@@ -145,6 +247,7 @@ namespace Mod.UpSmPro
             // P0b: Chết -> ghi nhớ tử vong + hồi sinh về nhà + kích hoạt Goback
             if (GameOps.IsDead)
             {
+                AutoTuner.ClearPending();
                 if (!wasDead)
                 {
                     wasDead = true;
@@ -173,6 +276,17 @@ namespace Mod.UpSmPro
                     lastBeanAtMs = nowMs;
             }
 
+            // P0.5: Namek khẩn cấp (HP <= 45%) — tự buff Trị thương ngay cả khi đang chạy map / né Boss / chờ ổn định khu
+            long gameNowMsEarly = mSystem.currentTimeMillis();
+            if (Combo.TryEmergencyNamekHeal(me, Config, nowMs, gameNowMsEarly))
+            {
+                AutoTuner.ClearPendingPreserveConfirmed(lastHitConfirmAtMs);
+                if (Combo.LastWasNamekSelfHeal)
+                    OnEmitEvent?.Invoke("namek_heal", $"Tự hồi sinh NM (HP {GameOps.HpPercent}% / KI {GameOps.MpPercent}%)");
+                SetStatus("SupportSkill", "Tự hồi sinh NM");
+                return;
+            }
+
             // Tiện ích thụ động (Nho, Xin đậu bang, Cây đậu ở nhà, Cộng tiềm năng)
             ShopBag.TickPassiveUtilities(me, Config, nowMs);
 
@@ -199,8 +313,10 @@ namespace Mod.UpSmPro
                 Goback.MarkHomeRecovered();
             }
 
-            // Nếu hết KI và bật Goback khi cạn KI (và hết đậu trong túi)
-            if (UpSmProGoback.ShouldRecoverHomeForLowMp(Config.GobackEnabled, Config.GobackOnLowMp,
+            // Nếu hết KI và bật Goback khi cạn KI (và hết đậu trong túi) — Namek có #7 tự hồi KI nên không cần về nhà ăn gà nếu HP > 40%
+            bool namekSelfMp = UpSmProComboRunner.HasNamekSelfHealLearned(me) && GameOps.HpPercent > 40;
+            if (!namekSelfMp
+                && UpSmProGoback.ShouldRecoverHomeForLowMp(Config.GobackEnabled, Config.GobackOnLowMp,
                     me.cMP, me.cMPFull, Config.GobackMpAbs, Config.GobackMpPct)
                 && !GameOps.HasBeanInBag())
             {
@@ -264,28 +380,53 @@ namespace Mod.UpSmPro
             }
 
             // P4b: Chọn khu mục tiêu / né khu đông / né khu Boss
-            if (!TileMap.isOfflineMap() && nowMs - lastZoneSwitchAtMs >= 5000L)
+            int desiredZone = Goback.ResolveTargetZone(Config);
+            if (!TileMap.isOfflineMap())
             {
-                int desiredZone = Goback.ResolveTargetZone(Config);
                 if (desiredZone >= 0 && TileMap.zoneID != desiredZone && !BossRadar.IsZoneBlacklisted(TileMap.mapID, desiredZone, nowMs))
                 {
-                    if (GameOps.ChangeZone(desiredZone))
+                    if (wrongZoneSinceAtMs == 0) wrongZoneSinceAtMs = nowMs;
+                    long retryGap = (nowMs - wrongZoneSinceAtMs < 15_000L) ? 2200L : 8000L;
+                    if (lastZoneSwitchAtMs == 0 || nowMs - lastZoneSwitchAtMs >= retryGap)
                     {
-                        lastZoneSwitchAtMs = nowMs;
-                        SetStatus("ZoneSelect", $"Vào khu K{desiredZone}");
+                        if (GameOps.ChangeZone(desiredZone))
+                        {
+                            lastZoneSwitchAtMs = nowMs;
+                            AutoTuner.ClearPending();
+                            SetStatus("ZoneSelect", $"Vào khu K{desiredZone}");
+                            return;
+                        }
+                    }
+                    if (nowMs - wrongZoneSinceAtMs < 15_000L)
+                    {
+                        AutoTuner.ClearPending();
+                        SetStatus("ZoneSelect", $"Đợi vào khu K{desiredZone}");
                         return;
                     }
                 }
-                else if (desiredZone < 0 && !Config.LockZone)
+                else
                 {
-                    bool inBadZone = BossRadar.IsZoneBlacklisted(TileMap.mapID, TileMap.zoneID, nowMs)
-                        || (Config.AvoidCrowded && BossRadar.CountOtherPlayersInMap() >= Config.MaxPlayersZone);
-                    if (inBadZone)
+                    wrongZoneSinceAtMs = 0;
+                    if (desiredZone < 0 && !Config.LockZone && (lastZoneSwitchAtMs == 0 || nowMs - lastZoneSwitchAtMs >= 5000L))
                     {
-                        ForceSwitchZone(-1, nowMs);
-                        return;
+                        bool inBadZone = BossRadar.IsZoneBlacklisted(TileMap.mapID, TileMap.zoneID, nowMs)
+                            || (Config.AvoidCrowded && BossRadar.CountOtherPlayersInMap() >= Config.MaxPlayersZone);
+                        if (inBadZone)
+                        {
+                            AutoTuner.ClearPending();
+                            ForceSwitchZone(-1, nowMs);
+                            return;
+                        }
                     }
                 }
+            }
+
+            // Lần đầu đặt chân đúng Map + Khu mục tiêu -> chốt mốc đo sạch từ 0 (không lẫn thời gian chạy đường/K0)
+            if (!enteredTargetFarm && (desiredZone < 0 || TileMap.zoneID == desiredZone))
+            {
+                enteredTargetFarm = true;
+                AutoTuner.ResetStats();
+                Stats.Reset(nowMs, me.cPower, me.cTiemNang, me.xu, goldBars);
             }
 
             if (!ControlLease.TryAcquire(LeaseName, LeaseTier.Task, 1500, nowMs))
@@ -305,10 +446,15 @@ namespace Mod.UpSmPro
 
             Goback.RememberFarmPosition(TileMap.mapID, TileMap.zoneID, me.cx, me.cy);
 
-            // P5: Hút đồ rơi không làm ngắt nhịp đánh
+            // P5: Hút đồ rơi thông minh (khi đang dọn cụm quái chỉ nhặt quanh 180px + đồ hiếm; dọn xong hút toàn map TĐLT)
+            List<Mob> validMobs = UpSmProCombatHelper.CollectValidMobs(Config);
+            Skill refSkill = UpSmProCombatHelper.PickRangeReferenceSkill(me, Config);
+            (int refRx, int refRy) = UpSmProCombatHelper.EffectiveSkillRange(refSkill);
+            bool hasMobInRange = UpSmProCombatHelper.HasAnyMobInRange(me, validMobs, refRx, refRy);
+
             if (nowMs - lastLootAtMs >= 380L)
             {
-                if (UpSmProCombatHelper.TryPickMatchingItem(me, Config, Stats, tdltActive, out string rareMsg))
+                if (UpSmProCombatHelper.TryPickMatchingItem(me, Config, Stats, tdltActive, hasMobInRange, out string rareMsg))
                 {
                     lastLootAtMs = nowMs;
                     if (!string.IsNullOrEmpty(rareMsg))
@@ -316,66 +462,134 @@ namespace Mod.UpSmPro
                 }
             }
 
-            // P5b: Chiêu hỗ trợ / buff (TTNL, Khiên, Khỉ, TDHS, Trị thương...)
+            // P5b: Chiêu hỗ trợ / buff (gồm cơ chế ẩn Namek tự hồi sinh hồi HP/KI — đợi vào đúng khu & ổn định 1.2s)
             long gameNowMs = mSystem.currentTimeMillis();
-            if (Combo.TryRunSupportSkill(me, Config, nowMs, gameNowMs))
+            int desiredZoneNow = Goback.ResolveTargetZone(Config);
+            bool settlingZone = (lastMapLoadAtMs > 0 && nowMs - lastMapLoadAtMs < 1200L)
+                || (desiredZoneNow >= 0 && TileMap.zoneID != desiredZoneNow && lastZoneSwitchAtMs > 0 && nowMs - lastZoneSwitchAtMs < 7500L);
+            if (!settlingZone && Combo.TryRunSupportSkill(me, Config, nowMs, gameNowMs))
             {
-                SetStatus("SupportSkill", Combo.IsChargingTtnl ? "Gồng TTNL" : "Buff hỗ trợ");
+                AutoTuner.ClearPendingPreserveConfirmed(lastHitConfirmAtMs);
+                if (Combo.LastWasNamekSelfHeal)
+                    OnEmitEvent?.Invoke("namek_heal", $"Tự hồi sinh NM (HP {GameOps.HpPercent}% / KI {GameOps.MpPercent}%)");
+                string supText = Combo.IsChargingTtnl
+                    ? "Gồng TTNL"
+                    : (Combo.LastWasNamekSelfHeal ? "Tự hồi sinh NM" : "Buff hỗ trợ");
+                SetStatus("SupportSkill", supText);
                 return;
             }
 
-            // P5c: Chọn quái & xả đòn mượt chuẩn Mod PC
-            StepCombat(me, tdltActive, nowMs, gameNowMs);
+            // P5c: Tàn sát cả khu mượt chuẩn TeaMobi v250 (Blink 0 hoạt ảnh + đánh ngay cùng tick)
+            StepCombat(me, validMobs, refSkill, tdltActive, nowMs, gameNowMs);
         }
 
-        private void StepCombat(Char me, bool tdltActive, long nowMs, long gameNowMs)
+        private void StepCombat(Char me, List<Mob> mobs, Skill refSkill, bool tdltActive, long nowMs, long gameNowMs)
         {
-            List<Mob> mobs = UpSmProCombatHelper.CollectValidMobs(Config);
             if (mobs.Count == 0)
             {
+                AutoTuner.ClearPendingPreserveConfirmed(lastHitConfirmAtMs);
+                sameMobMissCount = 0;
                 SetStatus("WaitMob", "Đợi quái hồi sinh");
                 MaybeAntiAfk(me, nowMs);
                 return;
             }
 
-            Mob target = UpSmProCombatHelper.PickBestMob(me, mobs);
+            Skill skill = UpSmProCombatHelper.PickAttackSkill(me, Config, gameNowMs, AutoTuner);
+            (int rx, int ry) = UpSmProCombatHelper.EffectiveSkillRange(skill ?? refSkill);
+            bool tdltBlink = tdltActive && Config.TeleToMobTdlt;
+            bool tdltStandStill = Config.TrainMode == "tdlt" && tdltActive && !Config.TeleToMobTdlt;
+            int pickRx = tdltBlink ? System.Math.Max(36, rx - 52) : rx;
+            int pickRy = tdltBlink ? System.Math.Max(36, ry - 24) : ry;
+
+            Mob target = UpSmProCombatHelper.PickBestMob(me, mobs, pickRx, pickRy, tdltBlink);
             if (target == null) return;
 
-            Skill skill = UpSmProCombatHelper.PickAttackSkill(me, Config, gameNowMs);
-            if (skill == null)
+            // Dùng tọa độ gốc server (xFirst, yFirst) thay vì target.x đã trôi ngẫu nhiên theo RNG client
+            int anchorX = target.xFirst > 0 ? target.xFirst : target.x;
+            int anchorY = target.yFirst > 0 ? target.yFirst : target.y;
+
+            bool sameMob = lastTargetMobId == target.mobId;
+            if (!sameMob || (lastAttackAtMs > 0 && lastHitConfirmAtMs >= lastAttackAtMs))
+                sameMobMissCount = 0;
+            int adx = System.Math.Abs(me.cx - anchorX);
+            int ady = System.Math.Abs(me.cy - anchorY);
+            if (sameMob && sameMobMissCount >= 4 && adx <= 24 && ady <= 24)
             {
-                SetStatus("Cooldown", "Hồi chiêu");
+                target.isDie = true;
+                target.status = 0;
+                AutoTuner.ClearPendingPreserveConfirmed(lastHitConfirmAtMs);
+                AutoTuner.ResetMissStreak();
+                lastTargetMobId = -1;
+                sameMobMissCount = 0;
                 return;
             }
+            bool forceSnapCenter = tdltBlink && sameMob && sameMobMissCount >= 1 && (adx > 24 || ady > 24);
 
-            bool tdltWideNoTele = Config.TrainMode == "tdlt" && tdltActive && !Config.TeleToMobTdlt;
-            if (!tdltWideNoTele)
+            if (!tdltStandStill)
             {
-                (int rx, int ry) = UpSmProCombatHelper.EffectiveSkillRange(skill);
-                int adx = System.Math.Abs(me.cx - target.x);
-                int ady = System.Math.Abs(me.cy - target.y);
-                if (adx > rx || ady > ry)
+                if (forceSnapCenter || adx > pickRx || ady > pickRy)
                 {
-                    int standX = UpSmProCombatHelper.ComputeClusterStandX(me.cx, target.x, target.y, mobs, rx);
-                    int dstY = target.y;
-                    SetStatus("MoveMob", tdltActive ? "Áp sát (TĐLT)" : "Lướt tới cụm quái");
-                    if (tdltActive && Config.TeleToMobTdlt)
-                        GameOps.InstantBlinkTo(standX, dstY, snapFloor: true);
-                    else
-                        GameOps.TeleportTo(standX, dstY, snapFloor: true, maxHopPx: 108);
-                    return;
+                    bool isFly = UpSmProCombatHelper.IsFlyMob(target);
+                    // TĐLT Blink: nhảy thẳng vào tâm gốc server (anchorX, anchorY) để triệt tiêu miss do lệch RNG đi bộ
+                    int standX = (tdltBlink || isFly)
+                        ? anchorX
+                        : UpSmProCombatHelper.ComputeClusterStandX(me.cx, anchorX, anchorY, mobs, rx);
+                    int dstY = anchorY;
+
+                    bool moved = tdltBlink
+                        ? GameOps.InstantBlinkTo(standX, dstY, snapFloor: !isFly)
+                        : GameOps.TeleportTo(standX, dstY, snapFloor: !isFly, maxHopPx: 108);
+
+                    // Nếu chưa di chuyển được (ActionGate chặn) hoặc vẫn ngoài tầm thật -> đợi tick kế, cấm xả đòn hụt!
+                    if (!moved || System.Math.Abs(me.cx - anchorX) > rx || System.Math.Abs(me.cy - anchorY) > ry)
+                    {
+                        AutoTuner.ClearPendingPreserveConfirmed(lastHitConfirmAtMs);
+                        SetStatus("MoveMob", tdltBlink ? "Blink tàn sát" : "Lướt tới cụm quái");
+                        return;
+                    }
                 }
             }
 
-            long minGlobalGap = Config.AttackPaceMode == "turbo" ? 180L : 240L;
-            if (nowMs - lastAttackAtMs < minGlobalGap) return;
-
-            if (UpSmProCombatHelper.FireFastAttack(me, skill, target, mobs, tdltWideNoTele, Config.FastAttackNoAnim, gameNowMs))
+            if (skill == null)
             {
+                if (nowMs - lastAttackAtMs >= 1800L)
+                    SetStatus("Cooldown", "Hồi chiêu");
+                return;
+            }
+
+            bool isAuto = string.Equals(Config.AttackPaceMode, "auto", StringComparison.OrdinalIgnoreCase);
+            long minGlobalGap = (isAuto || Config.AttackPaceMode == "turbo") ? 180L : 240L;
+            long monoNow = MonoNowMs();
+            long effCd = AutoTuner.ComputeCooldownMs(skill.template.id, skill.coolDown, Config.AttackPaceMode);
+            long prevSkillMono = lastSkillAttackMonoMs.TryGetValue(skill.skillId, out long prevMono) ? prevMono : -1L;
+            if (!IsAttackPacedMono(monoNow, lastAttackMonoMs, prevSkillMono, minGlobalGap, effCd))
+                return;
+
+            bool soloZone = BossRadar.CountOtherPlayersInMap() == 0;
+            bool inWarmup = nowMs - ModHost.LastMapLoadedAt < 2000L;
+            long prevConfirmed = AutoTuner.ConfirmedHits;
+            long prevMissed = AutoTuner.MissedHits;
+            AutoTuner.OnAttackSent(nowMs, lastHitConfirmAtMs, effCd, isAuto, soloZone, inWarmup);
+            if (sameMob && lastAttackAtMs > 0)
+            {
+                if (AutoTuner.ConfirmedHits > prevConfirmed)
+                    sameMobMissCount = 0;
+                else if (AutoTuner.MissedHits > prevMissed)
+                    sameMobMissCount++;
+            }
+            else
+            {
+                sameMobMissCount = 0;
+            }
+            if (UpSmProCombatHelper.FireFastAttack(me, skill, target, mobs, tdltStandStill, Config.FastAttackNoAnim, gameNowMs, lastAttackMobIds))
+            {
+                lastTargetMobId = target.mobId;
                 lastAttackAtMs = nowMs;
-                Stats.RecordHit();
-                string modeTag = tdltWideNoTele ? "TĐLT Max" : (tdltActive ? "TĐLT Tele" : "Up Chay");
-                SetStatus("TrainCombat", $"{modeTag} · {skill.template?.name ?? "Đánh"}");
+                lastAttackMonoMs = monoNow;
+                lastSkillAttackMonoMs[skill.skillId] = monoNow;
+                Stats.SyncConfirmedHits(AutoTuner.ConfirmedHits);
+                string modeTag = tdltBlink ? "TĐLT Tàn sát" : (tdltActive ? "TĐLT Đứng im" : "Up Chay");
+                SetStatus("TrainCombat", $"{modeTag} · {skill.template?.name ?? "Đánh"} ({effCd}ms)");
             }
         }
 
@@ -420,6 +634,67 @@ namespace Mod.UpSmPro
 
         private static string GameHostDialogText(MsgDlg msg)
             => msg.info != null ? string.Join(" ", msg.info) : "";
+
+        private void ReportPreGameStatus(long nowMs)
+        {
+            var sg = SessionGuard.Instance;
+            string screen = GameCanvas.currentScreen != null ? GameCanvas.currentScreen.GetType().Name : "null";
+            string dlg = ModHost.LastDialogText ?? "";
+            string reason = sg.LastReason ?? "";
+            string fsm;
+            string text;
+
+            switch (sg.Phase)
+            {
+                case SessionPhase.Fatal:
+                    fsm = "FatalAuth";
+                    text = "Lỗi đăng nhập: " + (!string.IsNullOrEmpty(dlg) ? dlg : reason);
+                    break;
+                case SessionPhase.CreateChar:
+                    fsm = "CreateChar";
+                    text = $"Chưa có nhân vật / KYC ({screen})";
+                    break;
+                case SessionPhase.Cooldown:
+                {
+                    long remain = System.Math.Max(1, (sg.NextActionAtMs - nowMs + 999) / 1000);
+                    fsm = "Cooldown";
+                    text = $"Chờ server {remain}s" + (!string.IsNullOrEmpty(dlg) ? $" · {dlg}" : "");
+                    break;
+                }
+                case SessionPhase.Maintenance:
+                    fsm = "Maintenance";
+                    text = "Server bảo trì" + (!string.IsNullOrEmpty(dlg) ? $": {dlg}" : "");
+                    break;
+                case SessionPhase.Backoff:
+                {
+                    long remain = System.Math.Max(1, (sg.NextActionAtMs - nowMs + 999) / 1000);
+                    fsm = "Reconnect";
+                    text = $"Kết nối lại ({remain}s) · {reason}";
+                    break;
+                }
+                default:
+                {
+                    fsm = "Connecting";
+                    string net = Session_ME.gI().isConnected()
+                        ? (Session_ME.HandshakeComplete ? "net+hs" : "net")
+                        : "offline";
+                    string extra = !string.IsNullOrEmpty(dlg) ? dlg : reason;
+                    text = $"Vào game [{sg.Phase}/{screen}/{net}{(Char.isLoadingMap ? "/map" : "")}]"
+                        + (!string.IsNullOrEmpty(extra) ? $" {extra}" : "");
+                    break;
+                }
+            }
+
+            if (text.Length > 140) text = text.Substring(0, 140);
+            FsmState = fsm;
+            StatusText = text;
+
+            if ((sg.Phase == SessionPhase.Fatal || sg.Phase == SessionPhase.CreateChar) && lastReportedLoginEvent != text)
+            {
+                lastReportedLoginEvent = text;
+                OnEmitEvent?.Invoke(sg.Phase == SessionPhase.Fatal ? "fatal_auth" : "create_char", text);
+            }
+        }
 
         private void SetStatus(string fsm, string text)
         {

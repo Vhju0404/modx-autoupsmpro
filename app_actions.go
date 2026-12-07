@@ -29,6 +29,33 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		// Nếu người dùng đổi Map/Khu chung -> tự gỡ khóa riêng/Goback bị trùng mốc cũ để toàn dàn acc đi theo ngay
+		if prev.FarmMapID != saved.FarmMapID || prev.FarmZoneID != saved.FarmZoneID {
+			accs := a.Store.GetAccounts()
+			for i := range accs {
+				changed := false
+				if prev.FarmMapID != saved.FarmMapID && accs[i].FarmMapID == prev.FarmMapID {
+					accs[i].FarmMapID = -1
+					changed = true
+				}
+				if prev.FarmZoneID != saved.FarmZoneID && accs[i].FarmZoneID == prev.FarmZoneID {
+					accs[i].FarmZoneID = -1
+					changed = true
+				}
+				if prev.FarmMapID != saved.FarmMapID && accs[i].GobackMapID == prev.FarmMapID {
+					accs[i].GobackMapID = -1
+					accs[i].GobackUseCoords = false
+					changed = true
+				}
+				if prev.FarmZoneID != saved.FarmZoneID && accs[i].GobackZoneID == prev.FarmZoneID {
+					accs[i].GobackZoneID = -1
+					changed = true
+				}
+				if changed {
+					_, _ = a.Store.UpsertAccount(accs[i])
+				}
+			}
+		}
 		// Nếu người dùng đổi Key/Gói/Quốc gia FlashProxy -> xóa pool cũ để lượt sau lấy đúng lease mới
 		if prev.FlashProxy.Key != saved.FlashProxy.Key ||
 			prev.FlashProxy.Package != saved.FlashProxy.Package ||

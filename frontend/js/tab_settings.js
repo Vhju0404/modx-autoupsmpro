@@ -1,14 +1,37 @@
 // Tab 5 & Tab 6: Cài Đặt (Captcha + Telegram + VPS) và Nhật Ký realtime
 window.TAB_SETTINGS = {
+  _mounted: false,
+  _logsMounted: false,
+  _lastRunSig: "",
+
   render(force = false) {
     const el = document.getElementById("tab-settings");
-    if (!el || (!force && APP_STATE.dirtyTabs.settings)) return;
-    const cfg = APP_STATE.snapshot.settings || {};
+    if (!el) return;
     const runningAccs = (APP_STATE.snapshot.accounts || []).filter((r) => r.runtime?.status === "running");
+    const runSig = runningAccs.map((r) => r.account.id).join(",");
     const accOpts = runningAccs.map((r) => `<option value="${r.account.id}">${FMT.esc(r.display_label)}</option>`).join("");
 
+    // SSE heartbeat: chỉ cập nhật danh sách acc đang chạy trong ô gửi captcha tay, KHÔNG ghi đè lại form
+    if (!force && this._mounted) {
+      if (runSig !== this._lastRunSig) {
+        this._lastRunSig = runSig;
+        const sel = document.getElementById("sCapAcc");
+        if (sel && document.activeElement !== sel) {
+          const prev = sel.value;
+          sel.innerHTML = accOpts || `<option value="">(Không có acc đang chạy)</option>`;
+          if (prev) sel.value = prev;
+        }
+      }
+      return;
+    }
+    if (force && this._mounted && APP_STATE.dirtyTabs.settings) return;
+
+    const cfg = APP_STATE.snapshot.settings || {};
+    this._mounted = true;
+    this._lastRunSig = runSig;
+
     el.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
         <div class="text-dim">API Key Captcha, Bot Token Telegram &amp; mật khẩu tài khoản đều được mã hóa AES-256-GCM trên ổ đĩa.</div>
         <button class="btn btn-primary" onclick="TAB_SETTINGS.save()">💾 Lưu Cài Đặt Hệ Thống</button>
       </div>
@@ -99,7 +122,7 @@ window.TAB_SETTINGS = {
       auto_arrange_windows: document.getElementById("sAutoArr").checked,
       privacy_mode: document.getElementById("sPrivacy").checked
     });
-    if (ok) { APP_STATE.dirtyTabs.settings = false; this.render(true); }
+    if (ok) { APP_STATE.dirtyTabs.settings = false; this._mounted = false; this.render(true); }
   },
 
   async testCaptcha() {
@@ -150,23 +173,30 @@ window.TAB_SETTINGS = {
         <span style="flex:1">${FMT.esc(l.message)}</span>
       </div>`).join("");
 
-    el.innerHTML = `
-      <div class="pro-card">
-        <div class="pro-card-hdr">
-          <span class="pro-card-title">📜 Nhật Ký Hoạt Động Realtime (${filtered.length})</span>
-          <div style="display:flex;gap:6px">
-            <select onchange="APP_STATE.logFilter=this.value;TAB_SETTINGS.renderLogs()" style="background:var(--bg-input);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:4px 8px">
-              <option value="ALL" ${flt === "ALL" ? "selected" : ""}>Tất cả</option>
-              <option value="INFO" ${flt === "INFO" ? "selected" : ""}>INFO</option>
-              <option value="WARN" ${flt === "WARN" ? "selected" : ""}>WARN</option>
-              <option value="ERROR" ${flt === "ERROR" ? "selected" : ""}>ERROR</option>
-            </select>
-            <input placeholder="Lọc theo tên / nội dung..." value="${FMT.esc(APP_STATE.logSearch)}"
-              oninput="APP_STATE.logSearch=this.value;TAB_SETTINGS.renderLogs()"
-              style="background:var(--bg-input);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:4px 8px" />
+    if (!this._logsMounted || !document.getElementById("logRowsBody")) {
+      this._logsMounted = true;
+      el.innerHTML = `
+        <div class="pro-card">
+          <div class="pro-card-hdr">
+            <span class="pro-card-title">📜 Nhật Ký Hoạt Động Realtime (<span id="logCountNum">${filtered.length}</span>)</span>
+            <div style="display:flex;gap:6px">
+              <select id="logFilterSel" onchange="APP_STATE.logFilter=this.value;TAB_SETTINGS.renderLogs()" style="background:var(--bg-input);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:4px 8px">
+                <option value="ALL" ${flt === "ALL" ? "selected" : ""}>Tất cả</option>
+                <option value="INFO" ${flt === "INFO" ? "selected" : ""}>INFO</option>
+                <option value="WARN" ${flt === "WARN" ? "selected" : ""}>WARN</option>
+                <option value="ERROR" ${flt === "ERROR" ? "selected" : ""}>ERROR</option>
+              </select>
+              <input id="logSearchInp" placeholder="Lọc theo tên / nội dung..." value="${FMT.esc(APP_STATE.logSearch)}"
+                oninput="APP_STATE.logSearch=this.value;TAB_SETTINGS.renderLogs()"
+                style="background:var(--bg-input);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:4px 8px" />
+            </div>
           </div>
-        </div>
-        <div style="max-height:calc(100vh - 195px);overflow-y:auto">${rows || `<div style="padding:18px;color:var(--text-muted);text-align:center">Chưa có nhật ký.</div>`}</div>
-      </div>`;
+          <div id="logRowsBody" style="max-height:calc(100vh - 195px);overflow-y:auto"></div>
+        </div>`;
+    }
+    const cntEl = document.getElementById("logCountNum");
+    if (cntEl) cntEl.textContent = filtered.length;
+    const bodyEl = document.getElementById("logRowsBody");
+    if (bodyEl) bodyEl.innerHTML = rows || `<div style="padding:18px;color:var(--text-muted);text-align:center">Chưa có nhật ký.</div>`;
   }
 };

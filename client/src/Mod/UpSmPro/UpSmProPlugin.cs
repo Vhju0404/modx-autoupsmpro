@@ -28,6 +28,8 @@ namespace Mod.UpSmPro
         {
             hostRef = host;
             engine.OnEmitEvent = (kind, msg) => bridge.SendEvent(kind, msg);
+            ModHost.OnMobDamagedHook = engine.OnMobDamaged;
+            ModHost.OnMobKilledHook = engine.OnMobKilled;
 
             string profileFile = ModConfig.GetExtra("profileFile");
             if (!string.IsNullOrWhiteSpace(profileFile))
@@ -41,6 +43,8 @@ namespace Mod.UpSmPro
 
         public override void OnShutdown()
         {
+            ModHost.OnMobDamagedHook = null;
+            ModHost.OnMobKilledHook = null;
             bridge.Stop();
         }
 
@@ -52,6 +56,11 @@ namespace Mod.UpSmPro
         public override void OnShopReceived(sbyte shopType)
         {
             engine.OnShopReceived();
+        }
+
+        public override void OnZoneListReceived()
+        {
+            engine.OnZoneListReceived(Environment.TickCount64);
         }
 
         public override void OnCaptchaImage(byte[] pngBytes, string challenge)
@@ -102,7 +111,9 @@ namespace Mod.UpSmPro
             }
             if (low == "/pace")
             {
-                engine.Config.AttackPaceMode = engine.Config.AttackPaceMode == "turbo" ? "safe_pc" : "turbo";
+                engine.Config.AttackPaceMode = engine.Config.AttackPaceMode == "auto"
+                    ? "safe_pc"
+                    : (engine.Config.AttackPaceMode == "safe_pc" ? "turbo" : "auto");
                 ModHost.Notify("Nhịp đánh: " + engine.Config.AttackPaceMode);
                 return true;
             }
@@ -146,7 +157,16 @@ namespace Mod.UpSmPro
                     switch (cmd)
                     {
                         case "config_sync":
-                            if (hasData) engine.Config.ApplyWrapper(data);
+                            if (hasData)
+                            {
+                                int oldMap = engine.Goback.ResolveTargetMap(engine.Config);
+                                int oldZone = engine.Goback.ResolveTargetZone(engine.Config);
+                                engine.Config.ApplyWrapper(data);
+                                int newMap = engine.Goback.ResolveTargetMap(engine.Config);
+                                int newZone = engine.Goback.ResolveTargetZone(engine.Config);
+                                if (newMap != oldMap || newZone != oldZone)
+                                    engine.OnTargetConfigChanged(newMap != oldMap);
+                            }
                             break;
 
                         case "captcha_answer":
@@ -246,6 +266,7 @@ namespace Mod.UpSmPro
         {
             Char me = GameOps.Me;
             if (me == null) return;
+            engine.AutoTuner.ResetStats();
             engine.Stats.Reset(Environment.TickCount64, me.cPower, me.cTiemNang, me.xu, GameOps.CountItemByTemplate(UpSmProConfig.ItemGoldBar));
         }
 

@@ -18,6 +18,10 @@ pub struct TrainStatsWire {
     pub gained_gold_bars: i32,
     pub total_hits: i64,
     pub hits_per_min: f64,
+    pub mobs_killed: i64,
+    pub mobs_per_min: f64,
+    pub hit_accuracy_pct: f64,
+    pub effective_cd_ms: i64,
     pub deaths: i32,
     pub relogs: i32,
     pub loot_skh: i32,
@@ -41,6 +45,9 @@ pub struct TrainStatsTracker {
     pub last_gold: i64,
     pub last_gold_bars: i32,
     pub total_hits: i64,
+    pub mobs_killed: i64,
+    pub hit_accuracy_pct: f64,
+    pub effective_cd_ms: i64,
     pub deaths: i32,
     pub loot_skh: i32,
     pub loot_star: i32,
@@ -76,6 +83,9 @@ impl TrainStatsTracker {
         self.last_gold = gold;
         self.last_gold_bars = gold_bars;
         self.total_hits = 0;
+        self.mobs_killed = 0;
+        self.hit_accuracy_pct = 100.0;
+        self.effective_cd_ms = 0;
         self.deaths = 0;
         self.loot_skh = 0;
         self.loot_star = 0;
@@ -102,6 +112,7 @@ impl TrainStatsTracker {
         let potential_per_hour = (gained_potential as f64 / hours * 10.0).round() / 10.0;
         let gold_per_hour = (eff_gold as f64 / hours * 10.0).round() / 10.0;
         let hits_per_min = (self.total_hits as f64 / mins * 10.0).round() / 10.0;
+        let mobs_per_min = (self.mobs_killed as f64 / mins * 10.0).round() / 10.0;
 
         let eta_power_sec = if target_power > self.last_power && power_per_hour > 1.0 {
             (((target_power - self.last_power) as f64 / power_per_hour) * 3600.0) as i64
@@ -131,6 +142,10 @@ impl TrainStatsTracker {
             gained_gold_bars: gained_bars,
             total_hits: self.total_hits,
             hits_per_min,
+            mobs_killed: self.mobs_killed,
+            mobs_per_min,
+            hit_accuracy_pct: self.hit_accuracy_pct,
+            effective_cd_ms: self.effective_cd_ms,
             deaths: self.deaths,
             relogs: 0,
             loot_skh: self.loot_skh,

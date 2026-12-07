@@ -2,28 +2,50 @@
 window.TAB_TRAIN = {
   _draftSkills: null,
   _draftCharms: null,
+  _mounted: false,
+  _lastLiveSig: "",
 
-  render(force = false) {
-    const el = document.getElementById("tab-train");
-    if (!el || (!force && APP_STATE.dirtyTabs.train)) return;
-    const cfg = APP_STATE.snapshot.settings || {};
-    this._draftSkills = new Set(cfg.attack_skill_ids || []);
-    this._draftCharms = new Set(cfg.charm_item_ids || []);
-
-    const mapOptGroups = NRO_CATALOG.maps.map((g) =>
-      `<optgroup label="${FMT.esc(g.group)}">${g.items.map(([id, nm]) =>
-        `<option value="${id}" ${cfg.farm_map_id === id ? "selected" : ""}>[${id}] ${FMT.esc(nm)}</option>`).join("")}</optgroup>`
-    ).join("");
-
-    const liveSkills = APP_STATE.collectLiveSkills();
-    const liveHtml = liveSkills.length ? `
+  _buildLiveSkillsHtml(liveSkills) {
+    if (!liveSkills.length) return "";
+    return `
       <div class="skill-planet-group">
         <div class="skill-planet-title" style="color:var(--green-hover)">⚡ Skill thật đang có trên acc chạy (${liveSkills.length})</div>
         <div class="skill-chip-grid">${liveSkills.map((sk) => `
           <button type="button" class="skill-chip ${this._draftSkills.has(sk.id) ? "active" : ""}"
             onclick="TAB_TRAIN.toggleSkill(${sk.id}, this)">#${sk.id} ${FMT.esc(sk.name)} (CD ${sk.cooldown}ms)</button>`).join("")}
         </div>
-      </div>` : "";
+      </div>`;
+  },
+
+  render(force = false) {
+    const el = document.getElementById("tab-train");
+    if (!el) return;
+    const liveSkills = APP_STATE.collectLiveSkills();
+    const liveSig = liveSkills.map((s) => `${s.id}:${s.cooldown}`).join(",");
+
+    // Không bao giờ ghi đè lại toàn bộ form khi SSE heartbeat 1s về -> thao tác sửa mượt kể cả khi acc đang chạy!
+    if (!force && this._mounted) {
+      if (liveSig !== this._lastLiveSig) {
+        this._lastLiveSig = liveSig;
+        const box = document.getElementById("tLiveSkillsBox");
+        if (box) box.innerHTML = this._buildLiveSkillsHtml(liveSkills);
+      }
+      return;
+    }
+    if (force && this._mounted && APP_STATE.dirtyTabs.train) return;
+
+    const cfg = APP_STATE.snapshot.settings || {};
+    this._draftSkills = new Set(cfg.attack_skill_ids || []);
+    this._draftCharms = new Set(cfg.charm_item_ids || []);
+    this._mounted = true;
+    this._lastLiveSig = liveSig;
+
+    const mapOptGroups = NRO_CATALOG.maps.map((g) =>
+      `<optgroup label="${FMT.esc(g.group)}">${g.items.map(([id, nm]) =>
+        `<option value="${id}" ${cfg.farm_map_id === id ? "selected" : ""}>[${id}] ${FMT.esc(nm)}</option>`).join("")}</optgroup>`
+    ).join("");
+
+    const liveHtml = `<div id="tLiveSkillsBox">${this._buildLiveSkillsHtml(liveSkills)}</div>`;
 
     const skillGroupsHtml = NRO_CATALOG.skills.map((grp) => `
       <div class="skill-planet-group">
@@ -39,8 +61,8 @@ window.TAB_TRAIN = {
         onclick="TAB_TRAIN.toggleCharm(${ch.id}, this)">${FMT.esc(ch.name)}</button>`).join("");
 
     el.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-        <div class="text-dim">Mọi thay đổi bấm <strong>💾 Lưu &amp; Đồng Bộ Ngay</strong> sẽ đẩy tức thì xuống toàn bộ tab game &amp; Rust IOCP đang chạy.</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+        <div class="text-dim">Sửa trực tiếp ngay cả khi đang chạy — bấm <strong>💾 Lưu &amp; Đồng Bộ Ngay</strong> để đẩy tức thì xuống toàn dàn acc.</div>
         <button class="btn btn-primary" onclick="TAB_TRAIN.save()">💾 Lưu &amp; Đồng Bộ Ngay</button>
       </div>
 
@@ -56,9 +78,17 @@ window.TAB_TRAIN = {
             <div class="form-field"><label>Đổi khu khi ≥ N người</label><input id="tMaxPl" type="number" min="1" max="30" value="${cfg.max_players_zone ?? 3}" /></div>
             <div class="form-field"><label>Lọc HP quái tối thiểu (0=tắt)</label><input id="tMinHp" type="number" value="${cfg.min_mob_hp || 0}" /></div>
             <div class="form-field"><label>Lọc HP quái tối đa (0=tắt)</label><input id="tMaxHp" type="number" value="${cfg.max_mob_hp || 0}" /></div>
+            <div class="form-field"><label>Loại quái tàn sát</label>
+              <select id="tMobKind" onchange="APP_STATE.dirtyTabs.train=true">
+                <option value="all" ${(cfg.mob_kind_filter || "all") === "all" ? "selected" : ""}>⚔️ Tàn sát cả 2 (Quái Đất + Quái Bay)</option>
+                <option value="ground" ${cfg.mob_kind_filter === "ground" ? "selected" : ""}>🐾 Chỉ đánh Quái Dưới Đất</option>
+                <option value="fly" ${cfg.mob_kind_filter === "fly" ? "selected" : ""}>🦅 Chỉ đánh Quái Bay</option>
+              </select>
+            </div>
             <div class="form-field"><label>Chỉ đánh quái tên chứa</label><input id="tMobName" value="${FMT.esc(cfg.target_mob_name || "")}" placeholder="vd: khỉ, ốc mượn hồn..." /></div>
           </div>
           <div class="toggle-row">
+            <label class="chk-pill"><input type="checkbox" id="tApplyMapAll" checked /> Áp dụng Map/Khu này cho mọi acc</label>
             <label class="chk-pill"><input type="checkbox" id="tLockZone" ${cfg.lock_zone ? "checked" : ""} /> Khóa khu hiện tại</label>
             <label class="chk-pill"><input type="checkbox" id="tAvoidCrowd" ${cfg.avoid_crowded ? "checked" : ""} /> Tránh khu đông</label>
             <label class="chk-pill"><input type="checkbox" id="tAutoSplit" ${cfg.auto_split_zones ? "checked" : ""} /> Tự tách khu liên acc</label>
@@ -72,14 +102,15 @@ window.TAB_TRAIN = {
           <div class="form-grid">
             <div class="form-field"><label>Chế độ Train</label>
               <select id="tTrainMode">
-                <option value="tdlt" ${cfg.train_mode === "tdlt" ? "selected" : ""}>🟢 Dùng TĐLT (Đứng xả toàn map max tốc)</option>
+                <option value="tdlt" ${cfg.train_mode === "tdlt" ? "selected" : ""}>🟢 Dùng TĐLT (Blink 0 hoạt ảnh tàn sát cả khu)</option>
                 <option value="chay" ${cfg.train_mode === "chay" ? "selected" : ""}>🏃 Up Chay (Không TĐLT, lướt cụm quái mượt)</option>
               </select>
             </div>
             <div class="form-field"><label>Nhịp gửi gói đánh</label>
               <select id="tPaceMode">
+                <option value="auto" ${cfg.attack_pace_mode === "auto" ? "selected" : ""}>⚡ Auto-Tuner Sát Trần (Tự dò ms nhanh nhất theo server &amp; ping)</option>
                 <option value="safe_pc" ${cfg.attack_pace_mode === "safe_pc" ? "selected" : ""}>🛡 Chuẩn Mod PC (≥415ms, cd×1.2 — 0 miss/0 kick)</option>
-                <option value="turbo" ${cfg.attack_pace_mode === "turbo" ? "selected" : ""}>🔥 Turbo Siêu Nhanh (≥320ms, cd+10ms)</option>
+                <option value="turbo" ${cfg.attack_pace_mode === "turbo" ? "selected" : ""}>🔥 Turbo Cố Định (≥390ms, cd×1.1)</option>
               </select>
             </div>
             <div class="form-field"><label>Chế độ chọn Skill</label>
@@ -95,7 +126,7 @@ window.TAB_TRAIN = {
           </div>
           <div class="toggle-row">
             <label class="chk-pill"><input type="checkbox" id="tNoAnim" ${cfg.fast_attack_no_anim ? "checked" : ""} /> Xóa hoạt ảnh skill &amp; xả gói trực tiếp</label>
-            <label class="chk-pill"><input type="checkbox" id="tTeleTdlt" ${cfg.tele_to_mob_tdlt ? "checked" : ""} /> Tele sát quái khi có TĐLT (mặc định tắt)</label>
+            <label class="chk-pill"><input type="checkbox" id="tTeleTdlt" ${cfg.tele_to_mob_tdlt !== false ? "checked" : ""} /> Tàn sát cả khu — Blink 0 hoạt ảnh tới mọi quái (TĐLT)</label>
             <label class="chk-pill"><input type="checkbox" id="tUseTdlt" ${cfg.use_tdlt_if_have ? "checked" : ""} /> Tự bật TĐLT trong túi</label>
             <label class="chk-pill"><input type="checkbox" id="tBuyTdlt" ${cfg.auto_buy_tdlt ? "checked" : ""} /> Tự qua Santa mua TĐLT (521)</label>
           </div>
@@ -216,12 +247,34 @@ window.TAB_TRAIN = {
   async save() {
     const pickIds = (document.getElementById("tPickIds").value || "")
       .split(/[,\s;]+/).map((x) => parseInt(x, 10)).filter((n) => Number.isFinite(n) && n > 0);
+    const applyAll = document.getElementById("tApplyMapAll")?.checked;
+    if (applyAll) {
+      const overridden = (APP_STATE.snapshot.accounts || [])
+        .filter((r) => r.account && (
+          r.account.farm_map_id >= 0 || r.account.farm_zone_id >= 0
+          || r.account.goback_map_id >= 0 || r.account.goback_zone_id >= 0
+        ))
+        .map((r) => r.account.id);
+      if (overridden.length) {
+        try {
+          await API.bulkUpdateAccounts({
+            ids: overridden,
+            farm_map_id: -1,
+            farm_zone_id: -1,
+            goback_map_id: -1,
+            goback_zone_id: -1,
+            goback_use_coords: false
+          });
+        } catch {}
+      }
+    }
     const ok = await APP_STATE.saveSettingsPatch({
       farm_map_id: parseInt(document.getElementById("tMapId").value, 10) || 29,
       farm_zone_id: parseInt(document.getElementById("tZoneId").value, 10),
       max_players_zone: parseInt(document.getElementById("tMaxPl").value, 10) || 3,
       min_mob_hp: parseInt(document.getElementById("tMinHp").value, 10) || 0,
       max_mob_hp: parseInt(document.getElementById("tMaxHp").value, 10) || 0,
+      mob_kind_filter: document.getElementById("tMobKind").value || "all",
       target_mob_name: document.getElementById("tMobName").value.trim(),
       lock_zone: document.getElementById("tLockZone").checked,
       avoid_crowded: document.getElementById("tAvoidCrowd").checked,
@@ -279,6 +332,6 @@ window.TAB_TRAIN = {
       max_online_minutes: parseInt(document.getElementById("tMaxMin").value, 10) || 0,
       stop_on_target: document.getElementById("tStopTarget").checked
     });
-    if (ok) { APP_STATE.dirtyTabs.train = false; this.render(true); }
+    if (ok) { APP_STATE.dirtyTabs.train = false; this._mounted = false; this.render(true); }
   }
 };

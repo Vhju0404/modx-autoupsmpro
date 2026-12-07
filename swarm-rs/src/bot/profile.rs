@@ -16,15 +16,16 @@ pub struct TrainProfile {
     pub max_players_zone: usize,
     pub auto_split_zones: bool,
     pub skip_super_mob: bool,
+    pub mob_kind_filter: String, // "all" | "ground" | "fly"
     pub min_mob_hp: i64,
     pub max_mob_hp: i64,
     pub target_mob_name: String,
     pub avoid_farm_zones: Vec<i8>,
 
     pub train_mode: String,        // "tdlt" | "chay"
-    pub tele_to_mob_tdlt: bool,    // false = đứng xả toàn map chuẩn Mod PC
+    pub tele_to_mob_tdlt: bool,    // true = blink 1 gói không hoạt ảnh tàn sát cả khu
     pub fast_attack_no_anim: bool,
-    pub attack_pace_mode: String,  // "safe_pc" | "turbo"
+    pub attack_pace_mode: String,  // "auto" | "safe_pc" | "turbo"
     pub attack_skill_mode: String, // "punch_only" | "melee_only" | "all" | "slots"
     pub attack_skill_slots: String,
     pub attack_skill_ids: Vec<i8>,
@@ -87,15 +88,16 @@ impl Default for TrainProfile {
             max_players_zone: 3,
             auto_split_zones: true,
             skip_super_mob: true,
+            mob_kind_filter: "all".into(),
             min_mob_hp: 0,
             max_mob_hp: 0,
             target_mob_name: String::new(),
             avoid_farm_zones: Vec::new(),
 
             train_mode: "tdlt".into(),
-            tele_to_mob_tdlt: false,
+            tele_to_mob_tdlt: true,
             fast_attack_no_anim: true,
-            attack_pace_mode: "safe_pc".into(),
+            attack_pace_mode: "auto".into(),
             attack_skill_mode: "melee_only".into(),
             attack_skill_slots: "1".into(),
             attack_skill_ids: vec![0, 2, 4, 17],
@@ -185,8 +187,12 @@ impl TrainProfile {
                 self.goback_zone_id = z as i8;
             }
         }
+        let acc_has_explicit_gb = root.get("goback_map_id").and_then(|v| v.as_i64()).map(|m| m >= 0).unwrap_or(false)
+            || root.get("goback_x").and_then(|v| v.as_i64()).map(|x| x > 0).unwrap_or(false);
         if let Some(b) = root.get("goback_use_coords").and_then(|v| v.as_bool()) {
-            self.goback_use_coords = b;
+            if b || acc_has_explicit_gb {
+                self.goback_use_coords = b;
+            }
         }
         if let (Some(gx), Some(gy)) = (
             root.get("goback_x").and_then(|v| v.as_i64()),
@@ -231,6 +237,10 @@ impl TrainProfile {
         }
         set_bool(s, "auto_split_zones", &mut self.auto_split_zones);
         set_bool(s, "skip_super_mob", &mut self.skip_super_mob);
+        set_str_low(s, "mob_kind_filter", &mut self.mob_kind_filter);
+        if !matches!(self.mob_kind_filter.as_str(), "all" | "ground" | "fly") {
+            self.mob_kind_filter = "all".into();
+        }
         set_i64(s, "min_mob_hp", &mut self.min_mob_hp);
         set_i64(s, "max_mob_hp", &mut self.max_mob_hp);
         set_str(s, "target_mob_name", &mut self.target_mob_name);

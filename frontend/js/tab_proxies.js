@@ -1,12 +1,8 @@
 // Tab 3: FlashProxy Dân Cư Xoay (flashproxy.io) & Kho Proxy Tĩnh HTTP/SOCKS5
 window.TAB_PROXIES = {
-  render(force = false) {
-    const el = document.getElementById("tab-proxies");
-    if (!el || (!force && APP_STATE.dirtyTabs.proxies)) return;
-    const cfg = APP_STATE.snapshot.settings || {};
-    const fp = cfg.flash_proxy || {};
-    const proxies = APP_STATE.snapshot.proxies || [];
+  _mounted: false,
 
+  _buildProxyRowsHtml(proxies) {
     const rows = proxies.map((p) => `
       <tr>
         <td class="mono">${FMT.esc(p.type.toUpperCase())}</td>
@@ -16,6 +12,29 @@ window.TAB_PROXIES = {
         <td class="mono">${p.ping_ms ? p.ping_ms + " ms" : "—"}</td>
         <td><button class="btn-xs danger" onclick="API.deleteProxies({ids:['${p.id}']})">Xóa</button></td>
       </tr>`).join("");
+    return rows || `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:18px">Chưa có proxy tĩnh nào.</td></tr>`;
+  },
+
+  render(force = false) {
+    const el = document.getElementById("tab-proxies");
+    if (!el) return;
+    const proxies = APP_STATE.snapshot.proxies || [];
+
+    // SSE cập nhật: chỉ refresh bảng proxy tĩnh, KHÔNG xóa form FlashProxy / ô đang gõ
+    if (!force && this._mounted) {
+      const tb = document.getElementById("pStaticTbody");
+      const cnt = document.getElementById("pStaticCount");
+      if (tb) tb.innerHTML = this._buildProxyRowsHtml(proxies);
+      if (cnt) cnt.textContent = proxies.length;
+      return;
+    }
+    if (force && this._mounted && APP_STATE.dirtyTabs.proxies) return;
+
+    const cfg = APP_STATE.snapshot.settings || {};
+    const fp = cfg.flash_proxy || {};
+    this._mounted = true;
+
+    const rowsHtml = this._buildProxyRowsHtml(proxies);
 
     el.innerHTML = `
       <div class="flash-banner">
@@ -58,7 +77,7 @@ window.TAB_PROXIES = {
 
       <div class="pro-card">
         <div class="pro-card-hdr">
-          <span class="pro-card-title">🌐 Kho Proxy Tĩnh HTTP / SOCKS5 (${proxies.length})</span>
+          <span class="pro-card-title">🌐 Kho Proxy Tĩnh HTTP / SOCKS5 (<span id="pStaticCount">${proxies.length}</span>)</span>
           <div style="display:flex;gap:6px">
             <button class="btn btn-sm" onclick="TAB_PROXIES.checkAll()">🩺 Kiểm Tra Sống/Chết</button>
             <button class="btn btn-sm" onclick="API.deleteProxies({only_die:true}).then(r=>FMT.toast('Đã xóa '+r.deleted+' proxy die','info'))">🧹 Xóa Die</button>
@@ -79,7 +98,7 @@ window.TAB_PROXIES = {
         <div class="table-wrap">
           <table class="data-table">
             <thead><tr><th>Loại</th><th>Địa chỉ</th><th>User</th><th>Trạng thái</th><th>Ping</th><th>Xóa</th></tr></thead>
-            <tbody>${rows || `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:18px">Chưa có proxy tĩnh nào.</td></tr>`}</tbody>
+            <tbody id="pStaticTbody">${rowsHtml}</tbody>
           </table>
         </div>
       </div>`;
@@ -102,7 +121,7 @@ window.TAB_PROXIES = {
       default_proxy_mode: document.getElementById("pDefMode").value,
       flash_proxy: this.readFlashForm()
     });
-    if (ok) { APP_STATE.dirtyTabs.proxies = false; this.render(true); }
+    if (ok) { APP_STATE.dirtyTabs.proxies = false; this._mounted = false; this.render(true); }
   },
 
   async testFlash() {

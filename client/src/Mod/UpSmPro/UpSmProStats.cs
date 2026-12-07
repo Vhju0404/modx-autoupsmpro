@@ -18,6 +18,9 @@ namespace Mod.UpSmPro
         public int StartGoldBars { get; private set; }
 
         public long TotalHits { get; private set; }
+        public long MobsKilled { get; private set; }
+        public double HitAccuracyPct { get; private set; } = 100.0;
+        public long EffectiveCdMs { get; private set; }
         public int Deaths { get; private set; }
         public int LootSkh { get; private set; }
         public int LootStar { get; private set; }
@@ -55,6 +58,9 @@ namespace Mod.UpSmPro
             LastGold = gold;
             LastGoldBars = goldBars;
             TotalHits = 0;
+            MobsKilled = 0;
+            HitAccuracyPct = 100.0;
+            EffectiveCdMs = 0;
             Deaths = 0;
             LootSkh = 0;
             LootStar = 0;
@@ -63,6 +69,13 @@ namespace Mod.UpSmPro
         }
 
         public void RecordHit() => TotalHits++;
+        public void SyncConfirmedHits(long confirmedHits) => TotalHits = System.Math.Max(0L, confirmedHits);
+        public void RecordMobKill() => MobsKilled++;
+        public void UpdatePacerTelemetry(double accuracyPct, long effectiveCdMs)
+        {
+            HitAccuracyPct = accuracyPct;
+            EffectiveCdMs = effectiveCdMs;
+        }
         public void RecordDeath() => Deaths++;
         public void RecordLoot(bool isSkh, bool isStar, bool isGem)
         {
@@ -91,6 +104,7 @@ namespace Mod.UpSmPro
             double potPerHour = gainedPot / hours;
             double goldPerHour = effGainedGold / hours;
             double hitsPerMin = TotalHits / minutes;
+            double mobsPerMin = MobsKilled / minutes;
 
             long etaPow = 0;
             if (targetPower > LastPower && powPerHour > 1.0)
@@ -118,6 +132,10 @@ namespace Mod.UpSmPro
                 GainedGoldBars = gainedBars,
                 TotalHits = TotalHits,
                 HitsPerMin = hitsPerMin,
+                MobsKilled = MobsKilled,
+                MobsPerMin = mobsPerMin,
+                HitAccuracyPct = HitAccuracyPct,
+                EffectiveCdMs = EffectiveCdMs,
                 Deaths = Deaths,
                 LootSkh = LootSkh,
                 LootStar = LootStar,
@@ -157,6 +175,10 @@ namespace Mod.UpSmPro
             w.WriteNumber("gained_gold_bars", s.GainedGoldBars);
             w.WriteNumber("total_hits", s.TotalHits);
             w.WriteNumber("hits_per_min", System.Math.Round(s.HitsPerMin, 1));
+            w.WriteNumber("mobs_killed", s.MobsKilled);
+            w.WriteNumber("mobs_per_min", System.Math.Round(s.MobsPerMin, 1));
+            w.WriteNumber("hit_accuracy_pct", System.Math.Round(s.HitAccuracyPct, 1));
+            w.WriteNumber("effective_cd_ms", s.EffectiveCdMs);
             w.WriteNumber("deaths", s.Deaths);
             w.WriteNumber("loot_skh", s.LootSkh);
             w.WriteNumber("loot_star", s.LootStar);
@@ -193,6 +215,10 @@ namespace Mod.UpSmPro
         public int GainedGoldBars;
         public long TotalHits;
         public double HitsPerMin;
+        public long MobsKilled;
+        public double MobsPerMin;
+        public double HitAccuracyPct;
+        public long EffectiveCdMs;
         public int Deaths;
         public int LootSkh;
         public int LootStar;

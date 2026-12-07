@@ -73,7 +73,7 @@ public sealed class GameRuntime
                 if (now < nextTick)
                 {
                     bool fastNet = !Win32Host.Empty && GameCanvas.currentScreen == GameScr.instance && Session_ME.gI().isConnected();
-                    int netPollMs = active ? 8 : 24;
+                    int netPollMs = active ? 8 : 10;
                     if (fastNet && (Session_ME.HasIncoming || now - lastFastNetAt >= netPollMs))
                     {
                         lastFastNetAt = now;
@@ -83,7 +83,7 @@ public sealed class GameRuntime
                     int waitMs = (int)(nextTick - now);
                     if (fastNet)
                     {
-                        int capMs = active ? 6 : 24;
+                        int capMs = active ? 6 : 10;
                         if (waitMs > capMs) waitMs = capMs;
                     }
                     else if (!active && waitMs < 14) waitMs = 14;

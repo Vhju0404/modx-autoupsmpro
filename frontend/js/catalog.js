@@ -47,14 +47,14 @@ window.NRO_CATALOG = {
     ]},
     { planet: "Namek (NM)", items: [
       { id: 2, name: "Đấm Demon", kind: "atk" },
+      { id: 17, name: "Liên Hoàn", kind: "atk" },
       { id: 3, name: "Masenko", kind: "atk" },
       { id: 7, name: "Trị Thương", kind: "sup" },
       { id: 11, name: "Makankosappo", kind: "atk" },
       { id: 12, name: "Đẻ Trứng", kind: "sup" },
-      { id: 18, name: "Liên Hoàn", kind: "atk" },
+      { id: 18, name: "Biến Sôcôla", kind: "atk" },
       { id: 19, name: "Khiên Năng Lượng", kind: "sup" },
-      { id: 23, name: "Trói", kind: "sup" },
-      { id: 25, name: "Ma Phong Ba", kind: "atk" }
+      { id: 26, name: "Ma Phong Ba", kind: "atk" }
     ]},
     { planet: "Xayda (XD)", items: [
       { id: 4, name: "Đấm Galick", kind: "atk" },
@@ -62,10 +62,10 @@ window.NRO_CATALOG = {
       { id: 8, name: "Tái Tạo Năng Lượng", kind: "sup" },
       { id: 13, name: "Biến Hình Khỉ", kind: "sup" },
       { id: 14, name: "Tự Phát Nổ", kind: "sup" },
-      { id: 17, name: "Đấm Liên Hoàn", kind: "atk" },
       { id: 19, name: "Khiên Năng Lượng", kind: "sup" },
       { id: 21, name: "Huýt Sáo", kind: "sup" },
-      { id: 26, name: "Ca Đích Liên Hoàn Chưởng", kind: "atk" }
+      { id: 23, name: "Trói", kind: "atk" },
+      { id: 25, name: "Ca Đích Liên Hoàn Chưởng", kind: "atk" }
     ]}
   ],
   charms: [

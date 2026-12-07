@@ -15,7 +15,9 @@
       b.classList.toggle("active", b.dataset.tab === tab);
     });
     document.querySelectorAll(".tab-panel").forEach((p) => {
-      p.classList.toggle("hidden", p.id !== "tab-" + tab);
+      const show = p.id === "tab-" + tab;
+      p.classList.toggle("active", show);
+      p.classList.toggle("hidden", !show);
     });
     document.getElementById("pageTitle").textContent = TAB_TITLES[tab] || tab;
     renderActiveTab(true);
@@ -47,8 +49,8 @@
   function connectSSE() {
     const dot = document.getElementById("sseDot");
     const es = new EventSource("/api/events");
-    es.onopen = () => { if (dot) dot.classList.add("online"); };
-    es.onerror = () => { if (dot) dot.classList.remove("online"); };
+    es.onopen = () => { if (dot) { dot.classList.add("dot-online"); dot.classList.remove("dot-offline"); } };
+    es.onerror = () => { if (dot) { dot.classList.remove("dot-online"); dot.classList.add("dot-offline"); } };
     es.addEventListener("state", (ev) => {
       try {
         APP_STATE.setSnapshot(JSON.parse(ev.data));
@@ -69,6 +71,16 @@
     document.querySelectorAll("#navList .nav-item").forEach((b) => {
       b.onclick = () => switchTab(b.dataset.tab);
     });
+    // Tự động đánh dấu dirty khi người dùng gõ/tick bất kỳ ô nào trên các tab cài đặt (chống ghi đè khi chuyển tab)
+    for (const key of ["train", "proxies", "settings"]) {
+      const panel = document.getElementById("tab-" + key);
+      if (!panel) continue;
+      const mark = (e) => {
+        if (e.target && e.target.matches("input,select,textarea")) APP_STATE.dirtyTabs[key] = true;
+      };
+      panel.addEventListener("input", mark);
+      panel.addEventListener("change", mark);
+    }
     document.getElementById("btnQuickSize").onclick = () => MODALS.openQuickSizeModal();
     document.getElementById("btnArrange").onclick = () =>
       API.hotAction("", "arrange").then((r) => FMT.toast(`Đã xếp lưới ${r.arranged || 0} cửa sổ game`, "info"));

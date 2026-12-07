@@ -115,6 +115,7 @@ public sealed class Win32Host
         else
         {
             ShowWindow(window, 1);
+            ShowWindow(window, 5);
             UpdateWindow(window);
         }
 
