@@ -150,3 +150,31 @@ func TestDefaultServers21AndUpgradeLegacy14(t *testing.T) {
 		t.Fatalf("migrated server lookup mismatch: sv13=%+v sv14=%+v sp2=%+v naga=%+v cust=%+v", sv13, sv14, sp2, naga, cust)
 	}
 }
+
+func TestNormalizeDropUseItemIDsAndDailyResetTime(t *testing.T) {
+	st, err := New(t.TempDir())
+	if err != nil {
+		t.Fatalf("New store failed: %v", err)
+	}
+	cfg := st.GetSettings()
+	cfg.AutoFusionPorata = true
+	cfg.AutoDropItems = true
+	cfg.DropItemIDs = []int{454, 921, 1884, 457, 521, 193, 194, 211, 212, 225, 190, 225}
+	cfg.AutoUseItems = true
+	cfg.UseItemIDs = []int{454, 921, 1884, 381, 382, 381}
+	cfg.UseItemIntervalSec = 2 // phải về mặc định 600
+	cfg.DailyResetTime = "99:99"
+	saved, err := st.SaveSettings(cfg)
+	if err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+	if len(saved.DropItemIDs) != 2 || saved.DropItemIDs[0] != 225 || saved.DropItemIDs[1] != 190 {
+		t.Fatalf("protected IDs leaked into DropItemIDs: %v", saved.DropItemIDs)
+	}
+	if len(saved.UseItemIDs) != 2 || saved.UseItemIDs[0] != 381 || saved.UseItemIDs[1] != 382 {
+		t.Fatalf("Porata leaked into UseItemIDs: %v", saved.UseItemIDs)
+	}
+	if saved.UseItemIntervalSec != 600 || saved.DailyResetTime != "04:00" || !saved.AutoFusionPorata {
+		t.Fatalf("unexpected normalized settings: interval=%d reset=%q fusion=%v", saved.UseItemIntervalSec, saved.DailyResetTime, saved.AutoFusionPorata)
+	}
+}

@@ -3,10 +3,13 @@ package model
 import "time"
 
 const (
-	ItemIDGoldBar = 457 // Thỏi vàng (500M vàng)
-	ItemIDTDLT    = 521 // Tự động luyện tập (icon 4387)
-	ItemIDNhoTim  = 211 // Nho tím (+100% thể lực)
-	ItemIDNhoXanh = 212 // Nho xanh (+20% thể lực)
+	ItemIDGoldBar = 457  // Thỏi vàng (500M vàng)
+	ItemIDTDLT    = 521  // Tự động luyện tập (icon 4387)
+	ItemIDNhoTim  = 211  // Nho tím (+100% thể lực)
+	ItemIDNhoXanh = 212  // Nho xanh (+20% thể lực)
+	ItemIDPorata1 = 454  // Bông tai Porata Cấp 1
+	ItemIDPorata2 = 921  // Bông tai Porata Cấp 2
+	ItemIDPorata3 = 1884 // Bông tai Porata Cấp 3
 
 	DefaultSocketPort = 20308
 	DefaultWebPort    = 20309
@@ -178,24 +181,32 @@ type Settings struct {
 	TargetKI           int64  `json:"target_ki"`
 	TargetSD           int64  `json:"target_sd"`
 	DodgeBossPk        bool   `json:"dodge_boss_pk"`
+	AutoFusionPorata   bool   `json:"auto_fusion_porata"`
 
 	// 5. Nhặt đồ, Up Vàng & Hành trang
-	AutoPickGold      bool  `json:"auto_pick_gold"`
-	AutoPickGems      bool  `json:"auto_pick_gems"`
-	KeepAllSKH        bool  `json:"keep_all_skh"`
-	MinKeepStars      int   `json:"min_keep_stars"`
-	PickAll           bool  `json:"pick_all"`
-	PickItemIDs       []int `json:"pick_item_ids"`
-	AutoStoreHouse    bool  `json:"auto_store_house"`
-	AutoSellTrash     bool  `json:"auto_sell_trash"`
-	AutoBuyGoldBar    bool  `json:"auto_buy_gold_bar"`    // Tự về Santa mua Thỏi Vàng (457) khi đầy vàng
-	GoldBarThreshold  int64 `json:"gold_bar_threshold"`   // Mặc định 1_900_000_000 xu
+	AutoPickGold       bool  `json:"auto_pick_gold"`
+	AutoPickGems       bool  `json:"auto_pick_gems"`
+	KeepAllSKH         bool  `json:"keep_all_skh"`
+	MinKeepStars       int   `json:"min_keep_stars"`
+	PickAll            bool  `json:"pick_all"`
+	PickItemIDs        []int `json:"pick_item_ids"`
+	AutoStoreHouse     bool  `json:"auto_store_house"`
+	AutoSellTrash      bool  `json:"auto_sell_trash"`
+	AutoDropItems      bool  `json:"auto_drop_items"`
+	DropItemIDs        []int `json:"drop_item_ids"`
+	AutoUseItems       bool  `json:"auto_use_items"`
+	UseItemIDs         []int `json:"use_item_ids"`
+	UseItemIntervalSec int   `json:"use_item_interval_sec"`
+	AutoBuyGoldBar     bool  `json:"auto_buy_gold_bar"`  // Tự về Santa mua Thỏi Vàng (457) khi đầy vàng
+	GoldBarThreshold   int64 `json:"gold_bar_threshold"` // Mặc định 1_900_000_000 xu
 
 	// 6. Mục tiêu dừng & Thông báo
-	TargetPower      int64 `json:"target_power"`       // 0 = treo vô hạn
-	TargetGold       int64 `json:"target_gold"`        // 0 = treo vô hạn
-	MaxOnlineMinutes int   `json:"max_online_minutes"` // 0 = không giới hạn
-	StopOnTarget     bool  `json:"stop_on_target"`
+	TargetPower           int64  `json:"target_power"`            // 0 = treo vô hạn
+	TargetGold            int64  `json:"target_gold"`             // 0 = treo vô hạn
+	MaxOnlineMinutes      int    `json:"max_online_minutes"`      // 0 = không giới hạn (vd 480 = 8 giờ/ngày)
+	DailyResetTime        string `json:"daily_reset_time"`        // Giờ reset ngày sau bảo trì (mặc định "04:00")
+	AutoDetectMaintenance bool   `json:"auto_detect_maintenance"` // Tự reset giờ ngày khi phát hiện thông báo bảo trì game
+	StopOnTarget          bool   `json:"stop_on_target"`
 
 	// 7. Proxy (Tĩnh + FlashProxy Xoay)
 	DefaultProxyMode string           `json:"default_proxy_mode"` // "direct" | "static" | "flash"
@@ -279,22 +290,30 @@ func DefaultSettings() Settings {
 		AutoUpPotential:    false,
 		PotentialMode:      "balanced",
 		DodgeBossPk:        true,
+		AutoFusionPorata:   false,
 
-		AutoPickGold:     true,
-		AutoPickGems:     true,
-		KeepAllSKH:       true,
-		MinKeepStars:     3,
-		PickAll:          false,
-		PickItemIDs:      []int{77, 190, 457, 861},
-		AutoStoreHouse:   true,
-		AutoSellTrash:    false,
-		AutoBuyGoldBar:   false,
-		GoldBarThreshold: 1_900_000_000,
+		AutoPickGold:       true,
+		AutoPickGems:       true,
+		KeepAllSKH:         true,
+		MinKeepStars:       3,
+		PickAll:            false,
+		PickItemIDs:        []int{77, 190, 457, 861},
+		AutoStoreHouse:     true,
+		AutoSellTrash:      false,
+		AutoDropItems:      false,
+		DropItemIDs:        []int{},
+		AutoUseItems:       false,
+		UseItemIDs:         []int{},
+		UseItemIntervalSec: 600,
+		AutoBuyGoldBar:     false,
+		GoldBarThreshold:   1_900_000_000,
 
-		TargetPower:      0,
-		TargetGold:       0,
-		MaxOnlineMinutes: 0,
-		StopOnTarget:     true,
+		TargetPower:           0,
+		TargetGold:            0,
+		MaxOnlineMinutes:      0,
+		DailyResetTime:        "04:00",
+		AutoDetectMaintenance: true,
+		StopOnTarget:          true,
 
 		DefaultProxyMode: "direct",
 		FlashProxy: FlashProxyConfig{
@@ -363,9 +382,13 @@ type AccountRuntime struct {
 	RestartCount  int         `json:"restart_count"`
 	RamMB         int         `json:"ram_mb"`
 	LastError     string      `json:"last_error"`
-	Stats         TrainStats  `json:"stats"`
-	LearnedSkills []SkillInfo `json:"learned_skills,omitempty"`
-	RecentEvents  []string    `json:"recent_events,omitempty"`
+	Stats          TrainStats  `json:"stats"`
+	LearnedSkills  []SkillInfo `json:"learned_skills,omitempty"`
+	RecentEvents   []string    `json:"recent_events,omitempty"`
+	DailyOnlineSec int64       `json:"daily_online_sec"`
+	DailyLimitSec  int64       `json:"daily_limit_sec"`
+	DailyOffAt     string      `json:"daily_off_at,omitempty"`
+	DailyLimitHit  bool        `json:"daily_limit_hit,omitempty"`
 }
 
 // AccountRow dòng dữ liệu hiển thị cho Frontend.

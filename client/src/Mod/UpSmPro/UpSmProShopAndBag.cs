@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Mod.Core;
 using ModKit;
 
@@ -37,6 +38,13 @@ namespace Mod.UpSmPro
         private long lastTdltUseAtMs;
         private long lastTdltBuySentAtMs;
         private long lastTdltBuyFailAtMs;
+        private long lastFusionUseAtMs;
+        private long lastDropAtMs;
+        private int pendingDropSlot = -1;
+        private long pendingDropSentAtMs;
+        private long lastAutoUseGlobalAtMs;
+        private readonly Dictionary<int, long> lastUseItemAtMs = new Dictionary<int, long>();
+        private readonly HashSet<int> knownBuffIconItems = new HashSet<int>();
         private int charmCursor;
         private bool shopOpened;
         private int sellPendingIdx = -1;
@@ -45,7 +53,24 @@ namespace Mod.UpSmPro
         {
             shopOpened = false;
             sellPendingIdx = -1;
+            pendingDropSlot = -1;
             lastTdltBuySentAtMs = 0;
+        }
+
+        public bool HandleItemRequest(sbyte itemAction, sbyte where, sbyte index, UpSmProConfig cfg, long nowMs)
+        {
+            if (cfg == null || !cfg.AutoDropItems || where != 1 || (itemAction != 0 && itemAction != 1)
+                || pendingDropSlot != index || nowMs - pendingDropSentAtMs > 4000L)
+                return false;
+            if (!IsBagSlotAllowedToDrop(GameOps.Me, index, cfg))
+            {
+                pendingDropSlot = -1;
+                return false;
+            }
+            pendingDropSlot = -1;
+            lastDropAtMs = nowMs;
+            Service.gI().useItem((sbyte)(itemAction != 0 ? 2 : 3), where, index, -1);
+            return true;
         }
 
         public void OnShopReceived() => shopOpened = true;
@@ -82,7 +107,7 @@ namespace Mod.UpSmPro
             return (stat, batch);
         }
 
-        public void TickPassiveUtilities(Char me, UpSmProConfig cfg, long nowMs)
+        public void TickPassiveUtilities(Char me, UpSmProConfig cfg, long lastMapLoadAtMs, long nowMs)
         {
             if (me == null || GameOps.IsDead) return;
 
@@ -129,6 +154,64 @@ namespace Mod.UpSmPro
                 {
                     lastPotentialAtMs = nowMs;
                     Service.gI().upPotential(up.Value.statType, up.Value.batch);
+                }
+            }
+
+            // 5. Auto Hợp Thể Bông Tai Porata (1884 -> 921 -> 454): chỉ bấm khi !isNhapThe && !isFusion + cooldown >= 13s
+            if (cfg.AutoFusionPorata && !me.isNhapThe && !me.isFusion
+                && lastMapLoadAtMs > 0 && nowMs - lastMapLoadAtMs >= 1500L
+                && (lastFusionUseAtMs == 0L || nowMs - lastFusionUseAtMs >= 13_000L))
+            {
+                int pIdx = PickPorataBagIndex();
+                if (pIdx >= 0 && GameOps.UseBagItem(pIdx))
+                    lastFusionUseAtMs = nowMs;
+            }
+
+            // 6. Auto Vứt Item theo ID ngay tại bãi (cmd=-43 bước 1 xin vứt -> HandleItemRequest tự xác nhận)
+            if (pendingDropSlot >= 0 && nowMs - pendingDropSentAtMs > 4000L)
+                pendingDropSlot = -1;
+            if (cfg.AutoDropItems && cfg.DropItemIds != null && cfg.DropItemIds.Count > 0
+                && pendingDropSlot < 0 && nowMs - lastDropAtMs >= 750L)
+            {
+                int dIdx = FindDroppableBagIndex(me, cfg);
+                if (dIdx >= 0 && ActionGate.TryPass(ActionChannel.Item))
+                {
+                    pendingDropSlot = dIdx;
+                    pendingDropSentAtMs = nowMs;
+                    lastDropAtMs = nowMs;
+                    Service.gI().useItem(1, 1, (sbyte)dIdx, -1);
+                }
+            }
+
+            // 7. Auto Sử Dụng Item theo ID (nhận biết icon buff trong Char.vItemTime + chu kỳ dự phòng)
+            if (cfg.AutoUseItems && cfg.UseItemIds != null && cfg.UseItemIds.Count > 0
+                && lastMapLoadAtMs > 0 && nowMs - lastMapLoadAtMs >= 1500L
+                && (lastAutoUseGlobalAtMs == 0L || nowMs - lastAutoUseGlobalAtMs >= 850L))
+            {
+                long intervalMs = System.Math.Clamp(cfg.UseItemIntervalSec, 5, 7200) * 1000L;
+                for (int i = 0; i < cfg.UseItemIds.Count; i++)
+                {
+                    int tplId = cfg.UseItemIds[i];
+                    if (IsPorataId(tplId)) continue;
+                    int idx = GameOps.FindBagIndexByTemplate(tplId);
+                    if (idx < 0 || me.arrItemBag == null || idx >= me.arrItemBag.Length) continue;
+                    Item bagIt = me.arrItemBag[idx];
+                    int iconId = bagIt?.template != null ? bagIt.template.iconID : -1;
+                    if (iconId > 0 && HasActiveItemTimeIcon(iconId))
+                    {
+                        knownBuffIconItems.Add(tplId);
+                        continue;
+                    }
+                    long lastUsed = lastUseItemAtMs.TryGetValue(tplId, out long lu) ? lu : 0L;
+                    bool knownBuff = knownBuffIconItems.Contains(tplId);
+                    bool due = lastUsed == 0L
+                        || (knownBuff ? (nowMs - lastUsed >= 15_000L) : (nowMs - lastUsed >= intervalMs));
+                    if (due && GameOps.UseBagItem(idx))
+                    {
+                        lastUseItemAtMs[tplId] = nowMs;
+                        lastAutoUseGlobalAtMs = nowMs;
+                        break;
+                    }
                 }
             }
         }
@@ -360,6 +443,70 @@ namespace Mod.UpSmPro
                 bool isSkh = cfg.KeepAllSkh && GameOps.IsSkhItem(it);
                 bool isStar = cfg.MinKeepStars > 0 && UpSmProCombatHelper.GetItemStarCount(it) >= cfg.MinKeepStars;
                 if (isSkh || isStar) return i;
+            }
+            return -1;
+        }
+
+        public static bool IsPorataId(int tplId)
+            => tplId == UpSmProConfig.ItemPorata1 || tplId == UpSmProConfig.ItemPorata2 || tplId == UpSmProConfig.ItemPorata3;
+
+        public static bool IsProtectedDropItem(int tplId, int itemType)
+        {
+            if (itemType == 6) return true; // Đậu thần
+            return tplId == UpSmProConfig.ItemPorata1
+                || tplId == UpSmProConfig.ItemPorata2
+                || tplId == UpSmProConfig.ItemPorata3
+                || tplId == UpSmProConfig.ItemGoldBar
+                || tplId == UpSmProConfig.ItemTdlt
+                || tplId == UpSmProConfig.ItemNhoTim
+                || tplId == UpSmProConfig.ItemNhoXanh
+                || tplId == 193
+                || tplId == 194;
+        }
+
+        public static int PickPorataBagIndex()
+        {
+            int p3 = GameOps.FindBagIndexByTemplate(UpSmProConfig.ItemPorata3);
+            if (p3 >= 0) return p3;
+            int p2 = GameOps.FindBagIndexByTemplate(UpSmProConfig.ItemPorata2);
+            if (p2 >= 0) return p2;
+            return GameOps.FindBagIndexByTemplate(UpSmProConfig.ItemPorata1);
+        }
+
+        public static bool HasActiveItemTimeIcon(int iconId)
+        {
+            if (iconId <= 0 || Char.vItemTime == null) return false;
+            for (int i = 0; i < Char.vItemTime.size(); i++)
+            {
+                if (Char.vItemTime.elementAt(i) is ItemTime it && it.idIcon == iconId)
+                    return true;
+            }
+            return false;
+        }
+
+        public static bool IsBagSlotAllowedToDrop(Char me, int slotIdx, UpSmProConfig cfg)
+        {
+            Item[] bag = me?.arrItemBag;
+            if (bag == null || slotIdx < 0 || slotIdx >= bag.Length || cfg?.DropItemIds == null || cfg.DropItemIds.Count == 0)
+                return false;
+            Item it = bag[slotIdx];
+            if (it?.template == null || it.quantity <= 0) return false;
+            int tplId = it.template.id;
+            if (!cfg.DropItemIds.Contains(tplId)) return false;
+            int type = it.template.type;
+            if (IsProtectedDropItem(tplId, type)) return false;
+            if (GameOps.IsSkhItem(it)) return false;
+            if (type >= 0 && type <= 4 && UpSmProCombatHelper.GetItemStarCount(it) >= cfg.MinKeepStars) return false;
+            return true;
+        }
+
+        public static int FindDroppableBagIndex(Char me, UpSmProConfig cfg)
+        {
+            Item[] bag = me?.arrItemBag;
+            if (bag == null || cfg?.DropItemIds == null || cfg.DropItemIds.Count == 0) return -1;
+            for (int i = 0; i < bag.Length; i++)
+            {
+                if (IsBagSlotAllowedToDrop(me, i, cfg)) return i;
             }
             return -1;
         }

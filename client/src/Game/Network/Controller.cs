@@ -1330,7 +1330,10 @@ public class Controller : IMessageHandler
 				sbyte where = msg.reader().readByte();
 				sbyte index = msg.reader().readByte();
 				string info = msg.reader().readUTF();
-				GameCanvas.panel.itemRequest(itemAction, info, where, index);
+				if (!ModKit.ModHost.OnItemRequest(itemAction, info, where, index))
+				{
+					GameCanvas.panel.itemRequest(itemAction, info, where, index);
+				}
 				break;
 			}
 			case -59:

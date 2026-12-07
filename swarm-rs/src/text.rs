@@ -67,6 +67,24 @@ pub fn extract_first_number(s: &str) -> Option<i32> {
     if found { Some(val) } else { None }
 }
 
+/// Khớp chặt thông báo bảo trì từ hệ thống server (loại bỏ câu hỏi/chat thường chứa chữ "bảo trì").
+pub fn is_system_maintenance_notice(raw: &str) -> bool {
+    let f = fold_vi(raw);
+    f.contains("sebaotri")
+        || f.contains("dangbaotri")
+        || f.contains("sapbaotri")
+        || f.contains("hethongbaotri")
+        || f.contains("hethongsebaotri")
+        || f.contains("baotridinhky")
+        || f.contains("baotrisau")
+        || f.contains("baotritrong")
+        || f.contains("serverbaotri")
+        || f.contains("maychubaotri")
+        || f.contains("maychudangbaotri")
+        || f.contains("undermaintenance")
+        || f.contains("servermaintenance")
+}
+
 /// Mirror `SessionGuard.ClassifyMaintenanceNotice`.
 pub fn classify_maintenance(raw: &str) -> MaintenanceKind {
     let f = fold_vi(raw);
@@ -186,5 +204,32 @@ mod tests {
         assert_eq!(classify_create_char_dialog("Nhân vật này đã tồn tại (9)"), CreateCharDialogAction::IpLimitReopen);
         assert_eq!(classify_create_char_dialog("Nhân vật này đã tồn tại (2)"), CreateCharDialogAction::DataSyncReopen);
         assert_eq!(classify_create_char_dialog("Tên nhân vật đã tồn tại"), CreateCharDialogAction::RetryName);
+        assert!(is_system_maintenance_notice("Hệ thống sẽ bảo trì sau 5 phút"));
+        assert!(is_system_maintenance_notice("Server đang bảo trì định kỳ"));
+        assert!(!is_system_maintenance_notice("mấy giờ bảo trì vậy ae"));
+    }
+
+    #[test]
+    fn world_chat_minus_70_never_enters_pending_maint_queue() {
+        use crate::proto::codec::{Packet, Writer};
+        use crate::proto::rx::handle_packet;
+        use crate::state::SessionState;
+        use crate::world::shared::SharedWorld;
+        use std::path::Path;
+
+        let world = SharedWorld::load(Path::new("."));
+        let mut st = SessionState::default();
+        // cmd=-70 (chat/loa thế giới) -> không bao giờ vào pending_maint_queue
+        let mut w70 = Writer::with_capacity(64);
+        w70.write_i16(10);
+        w70.write_utf("Server sẽ bảo trì sau 5 phút");
+        let _ = handle_packet(&Packet { cmd: -70, data: w70.into_bytes() }, &mut st, &world, 1000);
+        assert!(st.pending_maint_queue.is_empty(), "cmd=-70 must never feed pending_maint_queue");
+
+        // cmd=-25 (thông báo hệ thống) -> vào pending_maint_queue
+        let mut w25 = Writer::with_capacity(64);
+        w25.write_utf("Server sẽ bảo trì sau 5 phút");
+        let _ = handle_packet(&Packet { cmd: -25, data: w25.into_bytes() }, &mut st, &world, 1100);
+        assert_eq!(st.pending_maint_queue.len(), 1);
     }
 }

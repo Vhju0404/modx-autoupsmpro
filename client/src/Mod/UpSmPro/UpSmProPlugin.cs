@@ -58,6 +58,21 @@ namespace Mod.UpSmPro
             engine.OnShopReceived();
         }
 
+        public override bool OnItemRequest(sbyte itemAction, string info, sbyte where, sbyte index)
+        {
+            return engine.ShopBag.HandleItemRequest(itemAction, where, index, engine.Config, Environment.TickCount64);
+        }
+
+        public override void OnDialog(string text)
+        {
+            engine.ReportMaintenanceIfDetected(text, Environment.TickCount64);
+        }
+
+        public override void OnServerInfo(string text)
+        {
+            engine.ReportMaintenanceIfDetected(text, Environment.TickCount64);
+        }
+
         public override void OnZoneListReceived()
         {
             engine.OnZoneListReceived(Environment.TickCount64);

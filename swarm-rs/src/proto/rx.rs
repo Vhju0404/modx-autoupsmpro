@@ -90,11 +90,13 @@ fn dispatch_inner(
             let text = rd.read_utf()?;
             st.is_loading_map = false;
             st.last_dialog = Some(text.clone());
+            st.pending_maint_queue.push(text.clone());
             st.pending_dialog_queue.push(text);
         }
         -25 | 94 => {
             let text = rd.read_utf()?;
             st.last_info = Some(text.clone());
+            st.pending_maint_queue.push(text.clone());
             st.pending_info_queue.push(text);
         }
         -24 => handle_map_info(&mut rd, &pkt.data, st, world, now_ms, replies)?,
@@ -290,6 +292,23 @@ fn dispatch_inner(
             let sale_id = rd.read_i16()?;
             let _info = rd.read_utf()?;
             st.pending_sale_confirm = Some((sale_type, sale_id));
+        }
+        -43 => {
+            let item_action = rd.read_i8()?;
+            let where_loc = rd.read_i8()?;
+            let index = rd.read_i8()?;
+            let _info = rd.read_utf().unwrap_or_default();
+            st.pending_drop_confirm = Some((item_action, where_loc, index));
+        }
+        125 => {
+            let fusion = rd.read_i8()?;
+            let cid = rd.read_i32()?;
+            if cid == st.char_id {
+                st.is_fused = fusion != 1;
+                if fusion == 4 || fusion == 5 {
+                    replies.push(tx::fusion(fusion));
+                }
+            }
         }
         40 => {
             let task_id = rd.read_i16()?;

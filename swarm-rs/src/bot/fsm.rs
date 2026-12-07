@@ -48,8 +48,11 @@ pub struct BotFsm {
     last_bean_ms: i64,
     last_zone_req_ms: i64,
     last_zone_switch_ms: i64,
+    pending_zone_switch: bool,
+    pending_zone_switch_ms: i64,
     last_map_load_ms: i64,
     last_boss_report_ms: i64,
+    last_maint_report_ms: i64,
     last_anti_afk_ms: i64,
     last_attack_ms: i64,
     last_loot_ms: i64,
@@ -92,8 +95,11 @@ impl BotFsm {
             last_bean_ms: 0,
             last_zone_req_ms: 0,
             last_zone_switch_ms: 0,
+            pending_zone_switch: false,
+            pending_zone_switch_ms: 0,
             last_map_load_ms: 0,
             last_boss_report_ms: 0,
+            last_maint_report_ms: 0,
             last_anti_afk_ms: 0,
             last_attack_ms: 0,
             last_loot_ms: 0,
@@ -175,6 +181,21 @@ impl BotFsm {
         }
     }
 
+    pub fn report_maintenance_if_detected(&mut self, text: &str, now_ms: i64) {
+        if !crate::text::is_system_maintenance_notice(text) {
+            return;
+        }
+        if self.last_maint_report_ms != 0 && now_ms - self.last_maint_report_ms < 60_000 {
+            return;
+        }
+        self.last_maint_report_ms = now_ms;
+        let short: String = text.trim().chars().take(120).collect();
+        self.outbound.push(OutboundEvent::Event {
+            kind: "server_maintenance".into(),
+            message: short,
+        });
+    }
+
     pub fn request_switch_zone(
         &mut self,
         zone_id: Option<i8>,
@@ -201,6 +222,8 @@ impl BotFsm {
             && st.zones_updated_ms > 0
             && now_ms - st.zones_updated_ms < 15_000;
         if !fresh_zones {
+            self.pending_zone_switch = true;
+            self.pending_zone_switch_ms = now_ms;
             if now_ms - self.last_zone_req_ms >= 1800 {
                 self.last_zone_req_ms = now_ms;
                 out_pkts.push(tx::open_ui_zone());
@@ -208,6 +231,7 @@ impl BotFsm {
             }
             return;
         }
+        self.pending_zone_switch = false;
         let picked = self
             .boss_radar
             .pick_safe_zone(st, self.profile.max_players_zone, &self.profile.avoid_farm_zones, now_ms)
@@ -230,6 +254,7 @@ impl BotFsm {
         self.combo.reset();
         self.pacer.on_zone_change();
         self.last_map_load_ms = now_ms;
+        self.pending_zone_switch = false;
         self.wait_mob_since_ms = 0;
         self.wrong_zone_since_ms = 0;
         if !matches!(map_id, 21 | 22 | 23) {
@@ -365,8 +390,8 @@ impl BotFsm {
             return;
         }
 
-        // Tiện ích thụ động (Nho, Xin đậu bang, Cây đậu ở nhà, Cộng tiềm năng)
-        self.shop_bag.tick_passive(st, &self.profile, now_ms, out_pkts);
+        // Tiện ích thụ động (Nho, Xin đậu bang, Cây đậu, Tiềm năng, Bông tai Porata, Vứt/Dùng item theo ID)
+        self.shop_bag.tick_passive(st, &self.profile, world, now_ms, out_pkts);
 
         // Chạy Navigator nếu đang di chuyển sang map khác
         if self.nav.is_busy() {
@@ -495,8 +520,19 @@ impl BotFsm {
                 }
             } else {
                 self.wrong_zone_since_ms = 0;
+                if self.pending_zone_switch && desired_zone < 0 && !self.profile.lock_zone {
+                    if now_ms - self.pending_zone_switch_ms > 12_000 {
+                        self.pending_zone_switch = false;
+                    } else if st.zones_updated_ms >= st.map_entered_ms && st.zones_updated_ms > 0 && now_ms - st.zones_updated_ms < 15_000 {
+                        self.pacer.clear_pending();
+                        self.request_switch_zone(None, &[], st, now_ms, out_pkts);
+                        return;
+                    }
+                }
                 if desired_zone < 0 && !self.profile.lock_zone && (self.last_zone_switch_ms == 0 || now_ms - self.last_zone_switch_ms >= 5000) {
+                    let in_avoid = self.profile.auto_split_zones && self.profile.avoid_farm_zones.contains(&st.zone_id);
                     let bad = self.boss_radar.is_blacklisted(st.map_id, st.zone_id, now_ms)
+                        || in_avoid
                         || (self.profile.avoid_crowded && st.count_other_players() >= self.profile.max_players_zone);
                     if bad {
                         self.pacer.clear_pending();

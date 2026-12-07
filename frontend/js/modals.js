@@ -250,5 +250,107 @@ window.MODALS = {
         FMT.toast(`Đã lưu ${this._svDraft.length} máy chủ!`, "success");
       } catch (e) { FMT.toast(e.message, "error"); }
     };
+  },
+
+  openAccountZoneModal(acc) {
+    const cfg = APP_STATE.snapshot.settings || {};
+    const curMap = acc.farm_map_id >= 0 ? acc.farm_map_id : cfg.farm_map_id;
+    const mapOpts = `<option value="-1" ${acc.farm_map_id < 0 ? "selected" : ""}>Theo Map chung (M${cfg.farm_map_id ?? 29})</option>` +
+      NRO_CATALOG.maps.map((g) =>
+        `<optgroup label="${FMT.esc(g.group)}">${g.items.map(([id, nm]) =>
+          `<option value="${id}" ${acc.farm_map_id === id ? "selected" : ""}>[${id}] ${FMT.esc(nm)}</option>`).join("")}</optgroup>`
+      ).join("");
+    const quickZones = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].map((z) =>
+      `<button type="button" class="btn-xs ${acc.farm_zone_id === z ? "ok" : ""}" onclick="document.getElementById('mQzZone').value=${z}">${z < 0 ? "Auto" : "K" + z}</button>`
+    ).join("");
+
+    this.open(`
+      <div class="modal-header">
+        <strong>🗺 Chọn Nhanh Map &amp; Khu — ${FMT.esc(acc.username)}</strong>
+        <button class="btn btn-sm" onclick="MODALS.close()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid" style="margin-bottom:10px">
+          <div class="form-field"><label>Chọn Map Up riêng</label>
+            <select id="mQzMapSel" onchange="document.getElementById('mQzMap').value=this.value">${mapOpts}</select>
+          </div>
+          <div class="form-field"><label>Hoặc nhập ID Map (-1 = theo chung M${curMap})</label>
+            <input id="mQzMap" type="number" min="-1" max="250" value="${acc.farm_map_id}" />
+          </div>
+          <div class="form-field"><label>Khu Up (-1 = tự chọn/tách khu; 0..99 = cố định)</label>
+            <input id="mQzZone" type="number" min="-1" max="99" value="${acc.farm_zone_id}" />
+          </div>
+        </div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px">${quickZones}</div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" onclick="MODALS.close()">Hủy</button>
+        <button class="btn btn-primary" id="mQzSaveBtn">💾 Áp Dụng Ngay</button>
+      </div>
+    `);
+    document.getElementById("mQzSaveBtn").onclick = async () => {
+      try {
+        const m = parseInt(document.getElementById("mQzMap").value, 10);
+        const z = parseInt(document.getElementById("mQzZone").value, 10);
+        const nextMap = Number.isFinite(m) ? m : -1;
+        const nextZone = Number.isFinite(z) ? z : -1;
+        const mapChanged = nextMap !== acc.farm_map_id;
+        await API.saveAccount({
+          ...acc,
+          password: "",
+          farm_map_id: nextMap,
+          farm_zone_id: nextZone,
+          goback_map_id: mapChanged ? -1 : acc.goback_map_id,
+          goback_use_coords: mapChanged ? false : acc.goback_use_coords,
+          goback_zone_id: acc.goback_zone_id >= 0 ? nextZone : acc.goback_zone_id
+        });
+        MODALS.close();
+        FMT.toast(`Đã đổi ${acc.username} → ${m >= 0 ? "M" + m : "Map chung"} · ${z >= 0 ? "K" + z : "Khu Auto"}!`, "success");
+      } catch (e) { FMT.toast(e.message, "error"); }
+    };
+  },
+
+  openSpreadZonesModal() {
+    const selCount = APP_STATE.selectedIds.size;
+    const totalCount = (APP_STATE.snapshot.accounts || []).length;
+    this.open(`
+      <div class="modal-header">
+        <strong>🔀 Chia Khu Đều Cho Dàn Acc</strong>
+        <button class="btn btn-sm" onclick="MODALS.close()">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="text-dim" style="margin-top:0;font-size:12px">
+          Phạm vi: <strong>${selCount > 0 ? `${selCount} acc đang tick chọn` : `Toàn bộ ${totalCount} acc`}</strong> (chia riêng theo từng cụm SV + Map để không acc nào đụng khu nhau).
+        </p>
+        <div class="form-grid">
+          <div class="form-field"><label>Bắt đầu từ Khu (vd 0 hoặc 1)</label><input id="mSpStart" type="number" min="0" max="90" value="1" /></div>
+          <div class="form-field"><label>Bước nhảy giữa các acc</label><input id="mSpStep" type="number" min="1" max="10" value="1" /></div>
+        </div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between">
+        <button class="btn" id="mSpAutoBtn">↺ Trả Hết Về Tự Tách (KAuto)</button>
+        <div style="display:flex;gap:6px">
+          <button class="btn" onclick="MODALS.close()">Đóng</button>
+          <button class="btn btn-primary" id="mSpGoBtn">🔀 Chia Khu Ngay</button>
+        </div>
+      </div>
+    `);
+    const ids = Array.from(APP_STATE.selectedIds);
+    document.getElementById("mSpGoBtn").onclick = async () => {
+      try {
+        const start_zone = parseInt(document.getElementById("mSpStart").value, 10) || 0;
+        const step = parseInt(document.getElementById("mSpStep").value, 10) || 1;
+        const r = await API.hotAction("all", "spread_zones", { ids, start_zone, step, reset_auto: false });
+        MODALS.close();
+        FMT.toast(`Đã chia khu đều cho ${r.updated} acc từ K${start_zone}!`, "success");
+      } catch (e) { FMT.toast(e.message, "error"); }
+    };
+    document.getElementById("mSpAutoBtn").onclick = async () => {
+      try {
+        const r = await API.hotAction("all", "spread_zones", { ids, reset_auto: true });
+        MODALS.close();
+        FMT.toast(`Đã chuyển ${r.updated} acc về Tự động tách khu!`, "success");
+      } catch (e) { FMT.toast(e.message, "error"); }
+    };
   }
 };

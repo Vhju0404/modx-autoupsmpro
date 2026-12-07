@@ -160,6 +160,30 @@ namespace Mod.UpSmPro
             EcoRender.Apply(EcoMode.Full);
             bool restoredFull = EcoRender.Mode == EcoMode.Full && EcoRender.DrawMapArt && EcoRender.AllowAudio;
             check("EcoRender chuyen vong MapOnly -> Blackout -> Full khoi phuc sach", isMapOnly && restoredFull);
+
+            // 9. Porata (454/921/1884), khoa an toan vut item, auto use item config & HandleItemRequest gate
+            var v252Cfg = new UpSmProConfig();
+            using (var doc3 = JsonDocument.Parse("{\"settings\":{\"auto_fusion_porata\":true,\"auto_drop_items\":true,\"drop_item_ids\":[225,190],\"auto_use_items\":true,\"use_item_ids\":[381,382],\"use_item_interval_sec\":300}}"))
+            {
+                v252Cfg.ApplyWrapper(doc3.RootElement);
+            }
+            bool porataOk = UpSmProShopAndBag.IsPorataId(454) && UpSmProShopAndBag.IsPorataId(921)
+                && UpSmProShopAndBag.IsPorataId(1884) && !UpSmProShopAndBag.IsPorataId(381);
+            bool dropGuardOk = UpSmProShopAndBag.IsProtectedDropItem(454, 27)
+                && UpSmProShopAndBag.IsProtectedDropItem(457, 27)
+                && UpSmProShopAndBag.IsProtectedDropItem(521, 27)
+                && UpSmProShopAndBag.IsProtectedDropItem(194, 27)
+                && UpSmProShopAndBag.IsProtectedDropItem(13, 6)
+                && !UpSmProShopAndBag.IsProtectedDropItem(225, 27);
+            var sbGate = new UpSmProShopAndBag();
+            bool manualSafe = !sbGate.HandleItemRequest(1, 1, 2, v252Cfg, 1000L);
+            bool maintStrict = UpSmProEngine.IsSystemMaintenanceNotice("Server sẽ bảo trì sau 5 phút")
+                && UpSmProEngine.IsSystemMaintenanceNotice("Hệ thống đang bảo trì định kỳ")
+                && !UpSmProEngine.IsSystemMaintenanceNotice("mấy giờ bảo trì vậy ae");
+            check("UpSmPro v2.5.2 Porata, khoa vut do hiem, auto use item, gate cmd=-43 va loc bao tri chat",
+                v252Cfg.AutoFusionPorata && v252Cfg.AutoDropItems && v252Cfg.DropItemIds.Contains(225)
+                && v252Cfg.AutoUseItems && v252Cfg.UseItemIds.Count == 2 && v252Cfg.UseItemIntervalSec == 300
+                && porataOk && dropGuardOk && manualSafe && maintStrict);
         }
     }
 }

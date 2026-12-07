@@ -37,10 +37,13 @@ namespace Mod.UpSmPro
         private long lastBeanAtMs;
         private long lastZoneReqAtMs;
         private long lastZoneSwitchAtMs;
+        private bool pendingZoneSwitch;
+        private long pendingZoneSwitchAtMs;
         private long lastMapLoadAtMs;
         private int lastZoneListMapId = -1;
         private long lastZoneListAtMs;
         private long lastBossReportAtMs;
+        private long lastMaintReportAtMs;
         private long lastAntiAfkAtMs;
         private long lastAttackAtMs;
         private long lastAttackMonoMs = -1L;
@@ -94,6 +97,7 @@ namespace Mod.UpSmPro
             lastAttackMonoMs = -1L;
             lastSkillAttackMonoMs.Clear();
             wrongZoneSinceAtMs = 0;
+            pendingZoneSwitch = false;
             enteredTargetFarm = false;
             AutoTuner.ResetStats();
             Combo.Reset();
@@ -135,6 +139,7 @@ namespace Mod.UpSmPro
             AutoTuner.OnZoneChange();
             lastMapLoadAtMs = Environment.TickCount64;
             wrongZoneSinceAtMs = 0;
+            pendingZoneSwitch = false;
             lastAttackMobIds.Clear();
             lastZoneListMapId = -1;
             lastZoneListAtMs = 0;
@@ -145,6 +150,36 @@ namespace Mod.UpSmPro
             }
         }
 
+        public static bool IsSystemMaintenanceNotice(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            string compact = ModConfig.Fold(text).Replace(" ", "");
+            return compact.Contains("sebaotri")
+                || compact.Contains("dangbaotri")
+                || compact.Contains("sapbaotri")
+                || compact.Contains("hethongbaotri")
+                || compact.Contains("hethongsebaotri")
+                || compact.Contains("baotridinhky")
+                || compact.Contains("baotrisau")
+                || compact.Contains("baotritrong")
+                || compact.Contains("serverbaotri")
+                || compact.Contains("maychubaotri")
+                || compact.Contains("maychudangbaotri")
+                || compact.Contains("undermaintenance")
+                || compact.Contains("servermaintenance");
+        }
+
+        public void ReportMaintenanceIfDetected(string text, long nowMs)
+        {
+            if (!IsSystemMaintenanceNotice(text)) return;
+            if (lastMaintReportAtMs != 0L && nowMs - lastMaintReportAtMs < 60_000L)
+                return;
+            lastMaintReportAtMs = nowMs;
+            string clean = text.Replace('\n', ' ').Trim();
+            if (clean.Length > 120) clean = clean.Substring(0, 120);
+            OnEmitEvent?.Invoke("server_maintenance", clean);
+        }
+
         public void ForceSwitchZone(int targetZoneId, long nowMs)
         {
             if (!GameOps.InGame || GameOps.IsDead) return;
@@ -152,6 +187,7 @@ namespace Mod.UpSmPro
             {
                 if (GameOps.ChangeZone(targetZoneId))
                 {
+                    pendingZoneSwitch = false;
                     lastZoneSwitchAtMs = nowMs;
                     SetStatus("ZoneSwitch", $"Đổi khu K{targetZoneId}");
                 }
@@ -160,6 +196,8 @@ namespace Mod.UpSmPro
             bool freshList = lastZoneListMapId == TileMap.mapID && lastZoneListAtMs > 0 && nowMs - lastZoneListAtMs < 15_000L;
             if (!freshList)
             {
+                pendingZoneSwitch = true;
+                pendingZoneSwitchAtMs = nowMs;
                 if (nowMs - lastZoneReqAtMs >= 1800L)
                 {
                     lastZoneReqAtMs = nowMs;
@@ -168,6 +206,7 @@ namespace Mod.UpSmPro
                 }
                 return;
             }
+            pendingZoneSwitch = false;
             int safe = BossRadar.PickSafeZone(TileMap.mapID, TileMap.zoneID, Config.MaxPlayersZone, Config.AvoidFarmZones, nowMs);
             if (safe < 0)
             {
@@ -287,8 +326,8 @@ namespace Mod.UpSmPro
                 return;
             }
 
-            // Tiện ích thụ động (Nho, Xin đậu bang, Cây đậu ở nhà, Cộng tiềm năng)
-            ShopBag.TickPassiveUtilities(me, Config, nowMs);
+            // Tiện ích thụ động (Nho, Xin đậu bang, Cây đậu, Tiềm năng, Bông tai Porata, Vứt/Dùng item theo ID)
+            ShopBag.TickPassiveUtilities(me, Config, lastMapLoadAtMs, nowMs);
 
             // Nếu đang ở trạng thái Goback về nhà ăn đùi gà (do chết hoặc hết KI)
             int homeMap = UpSmProGoback.HomeMapForGender(me.cgender);
@@ -407,9 +446,24 @@ namespace Mod.UpSmPro
                 else
                 {
                     wrongZoneSinceAtMs = 0;
+                    if (pendingZoneSwitch && desiredZone < 0 && !Config.LockZone)
+                    {
+                        if (nowMs - pendingZoneSwitchAtMs > 12_000L)
+                        {
+                            pendingZoneSwitch = false;
+                        }
+                        else if (lastZoneListMapId == TileMap.mapID && lastZoneListAtMs > 0 && nowMs - lastZoneListAtMs < 15_000L)
+                        {
+                            AutoTuner.ClearPending();
+                            ForceSwitchZone(-1, nowMs);
+                            return;
+                        }
+                    }
                     if (desiredZone < 0 && !Config.LockZone && (lastZoneSwitchAtMs == 0 || nowMs - lastZoneSwitchAtMs >= 5000L))
                     {
+                        bool inAvoid = Config.AutoSplitZones && Config.AvoidFarmZones.Contains(TileMap.zoneID);
                         bool inBadZone = BossRadar.IsZoneBlacklisted(TileMap.mapID, TileMap.zoneID, nowMs)
+                            || inAvoid
                             || (Config.AvoidCrowded && BossRadar.CountOtherPlayersInMap() >= Config.MaxPlayersZone);
                         if (inBadZone)
                         {
@@ -664,6 +718,7 @@ namespace Mod.UpSmPro
                 case SessionPhase.Maintenance:
                     fsm = "Maintenance";
                     text = "Server bảo trì" + (!string.IsNullOrEmpty(dlg) ? $": {dlg}" : "");
+                    ReportMaintenanceIfDetected(text, nowMs);
                     break;
                 case SessionPhase.Backoff:
                 {

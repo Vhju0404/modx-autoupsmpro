@@ -11,10 +11,19 @@ import (
 )
 
 const (
-	zoneSplitCooldown     = 8 * time.Second
+	zoneSplitCooldown     = 7 * time.Second
 	bossZoneBlacklistTTL  = 10 * time.Minute
 	bossAlertBroadcastGap = 15 * time.Second
 )
+
+func isOfflineFarmMap(mapID int) bool {
+	switch mapID {
+	case 21, 22, 23, 39, 40, 41:
+		return true
+	default:
+		return false
+	}
+}
 
 func bossZoneKey(server string, mapID, zoneID int) string {
 	return fmt.Sprintf("%s|%d|%d", strings.ToLower(strings.TrimSpace(server)), mapID, zoneID)
@@ -134,7 +143,7 @@ func (m *Manager) SendActiveBossAlertsTo(accountID string) {
 	}
 }
 
-// AvoidFarmZonesFor trả về danh sách khu cần né (acc khác cùng SV+Map + khu Boss đang khóa).
+// AvoidFarmZonesFor trả về danh sách khu cần né tại map farm đích của acc (không bị lệch sang map đường đi lúc đang xmap).
 func (m *Manager) AvoidFarmZonesFor(accountID string) []int {
 	target, ok := m.store.GetAccountByID(accountID)
 	if !ok {
@@ -145,26 +154,44 @@ func (m *Manager) AvoidFarmZonesFor(accountID string) []int {
 	if targetMap < 0 {
 		targetMap = cfg.FarmMapID
 	}
+	return m.avoidFarmZonesForMap(accountID, target.Server, targetMap)
+}
 
+func (m *Manager) avoidFarmZonesForMap(accountID, server string, targetMap int) []int {
+	cfg := m.store.GetSettings()
 	seen := make(map[int]bool)
 	all := m.store.GetAccounts()
 	m.mu.RLock()
-	if cfg.AutoSplitZones {
+	if targetMap < 0 {
+		if rtSelf, ex := m.runtimes[accountID]; ex && rtSelf.Connected && rtSelf.MapID >= 0 && !isOfflineFarmMap(rtSelf.MapID) {
+			targetMap = rtSelf.MapID
+		}
+	}
+	if cfg.AutoSplitZones && targetMap >= 0 {
 		for _, a := range all {
-			if a.ID == accountID || !strings.EqualFold(a.Server, target.Server) {
+			if a.ID == accountID || !strings.EqualFold(a.Server, server) {
 				continue
 			}
 			rt, exists := m.runtimes[a.ID]
 			if !exists || (rt.Status != "running" && rt.Status != "starting") {
 				continue
 			}
+			// Khu acc khác đang thực sự đứng
 			if rt.MapID == targetMap && rt.ZoneID >= 0 {
 				seen[rt.ZoneID] = true
+			}
+			// Khu acc khác đã ghim riêng cho cùng map (kể cả lúc đang chạy tới)
+			otherMap := a.FarmMapID
+			if otherMap < 0 {
+				otherMap = cfg.FarmMapID
+			}
+			if otherMap == targetMap && a.FarmZoneID >= 0 {
+				seen[a.FarmZoneID] = true
 			}
 		}
 	}
 	now := time.Now()
-	svLow := strings.ToLower(strings.TrimSpace(target.Server))
+	svLow := strings.ToLower(strings.TrimSpace(server))
 	for k, exp := range m.bossZones {
 		if !exp.After(now) {
 			continue
@@ -189,52 +216,155 @@ func (m *Manager) AvoidFarmZonesFor(accountID string) []int {
 
 func (m *Manager) checkZoneCollision(accountID string) {
 	cfg := m.store.GetSettings()
-	if !cfg.AutoSplitZones || cfg.LockZone {
+	if !cfg.AutoSplitZones || cfg.LockZone || cfg.FarmZoneID >= 0 || m.hub == nil {
 		return
 	}
 	acc, ok := m.store.GetAccountByID(accountID)
-	if !ok || acc.FarmZoneID >= 0 {
+	if !ok {
 		return
 	}
 	all := m.store.GetAccounts()
 
 	m.mu.Lock()
 	rt, exists := m.runtimes[accountID]
-	if !exists || !rt.Connected || rt.MapID < 0 || rt.ZoneID < 0 {
-		m.mu.Unlock()
-		return
-	}
-	if last, has := m.lastZoneSplitAt[accountID]; has && time.Since(last) < zoneSplitCooldown {
+	if !exists || !rt.Connected || rt.MapID < 0 || rt.ZoneID < 0 || isOfflineFarmMap(rt.MapID) {
 		m.mu.Unlock()
 		return
 	}
 	myMap, myZone := rt.MapID, rt.ZoneID
-	collided := false
+	// Gom mọi acc cùng SV + Map + Zone đang kết nối
+	type peer struct {
+		id       string
+		username string
+		pinned   bool
+	}
+	group := []peer{{id: acc.ID, username: acc.Username, pinned: acc.FarmZoneID == myZone}}
 	for _, o := range all {
 		if o.ID == accountID || !strings.EqualFold(o.Server, acc.Server) {
 			continue
 		}
 		ort, ok2 := m.runtimes[o.ID]
-		if ok2 && ort.Connected && ort.MapID == myMap && ort.ZoneID == myZone {
-			if accountID > o.ID {
-				collided = true
-				break
-			}
+		if !ok2 || !ort.Connected || ort.MapID != myMap || ort.ZoneID != myZone {
+			continue
 		}
+		group = append(group, peer{id: o.ID, username: o.Username, pinned: o.FarmZoneID == myZone})
 	}
-	if !collided {
+	if len(group) < 2 {
 		m.mu.Unlock()
 		return
 	}
-	m.lastZoneSplitAt[accountID] = time.Now()
+	// Chọn đúng 1 acc được giữ khu (ưu tiên acc ghim cứng khu đó, sau đó acc ID nhỏ nhất); các acc không ghim còn lại tách ngay
+	keeperIdx := 0
+	for i := 1; i < len(group); i++ {
+		if group[i].pinned && !group[keeperIdx].pinned {
+			keeperIdx = i
+		} else if group[i].pinned == group[keeperIdx].pinned && group[i].id < group[keeperIdx].id {
+			keeperIdx = i
+		}
+	}
+	var toSplit []peer
+	for i, p := range group {
+		if i == keeperIdx || p.pinned {
+			continue
+		}
+		if last, has := m.lastZoneSplitAt[p.id]; has && time.Since(last) < zoneSplitCooldown {
+			continue
+		}
+		m.lastZoneSplitAt[p.id] = time.Now()
+		toSplit = append(toSplit, p)
+	}
 	m.mu.Unlock()
 
-	if m.hub == nil {
+	for _, p := range toSplit {
+		avoid := m.avoidFarmZonesForMap(p.id, acc.Server, myMap)
+		hasMyZone := false
+		for _, z := range avoid {
+			if z == myZone {
+				hasMyZone = true
+				break
+			}
+		}
+		if !hasMyZone {
+			avoid = append(avoid, myZone)
+			sort.Ints(avoid)
+		}
+		_ = m.hub.SendTo(p.id, socket.ServerCmd{
+			Cmd:  "switch_zone",
+			Data: map[string]interface{}{"zone_id": -1, "avoid_zones": avoid},
+		})
+		m.addLog("INFO", p.username, fmt.Sprintf("🔀 Trùng khu M%d K%d → tự tách sang khu vắng (né %v)", myMap, myZone, avoid))
+	}
+}
+
+// SweepZoneCollisions quét định kỳ toàn bộ dàn acc đang chạy để tách ngay mọi cặp vẫn trùng khu (chống kẹt sau khi 5 acc cùng spawn K0).
+func (m *Manager) SweepZoneCollisions() {
+	cfg := m.store.GetSettings()
+	if !cfg.AutoSplitZones || cfg.LockZone || cfg.FarmZoneID >= 0 || m.hub == nil {
 		return
 	}
-	avoid := m.AvoidFarmZonesFor(accountID)
-	_ = m.hub.SendTo(accountID, socket.ServerCmd{
-		Cmd:  "switch_zone",
-		Data: map[string]interface{}{"zone_id": -1, "avoid_zones": avoid},
-	})
+	accs := m.store.GetAccounts()
+	for _, a := range accs {
+		if a.FarmZoneID >= 0 {
+			continue
+		}
+		m.checkZoneCollision(a.ID)
+	}
+}
+
+// SpreadAccountZones gán khu tuần tự (vd K0, K1, K2...) hoặc đặt lại Auto (-1) cho danh sách acc.
+func (m *Manager) SpreadAccountZones(ids []string, startZone int, step int, resetAuto bool) (int, error) {
+	accs := m.store.GetAccounts()
+	idSet := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		idSet[id] = true
+	}
+	if step <= 0 {
+		step = 1
+	}
+	if startZone < 0 {
+		startZone = 0
+	}
+	nextBySvMap := make(map[string]int)
+	cfg := m.store.GetSettings()
+	updated := 0
+	for i := range accs {
+		if len(idSet) > 0 && !idSet[accs[i].ID] {
+			continue
+		}
+		if resetAuto {
+			accs[i].FarmZoneID = -1
+			accs[i].GobackZoneID = -1
+		} else {
+			mid := accs[i].FarmMapID
+			if mid < 0 {
+				mid = cfg.FarmMapID
+			}
+			groupKey := fmt.Sprintf("%s|%d", strings.ToLower(accs[i].Server), mid)
+			cur, exists := nextBySvMap[groupKey]
+			if !exists {
+				cur = startZone
+			}
+			z := cur
+			if z > 99 {
+				z = z % 100
+			}
+			accs[i].FarmZoneID = z
+			if accs[i].GobackZoneID >= 0 {
+				accs[i].GobackZoneID = z
+			}
+			nextBySvMap[groupKey] = cur + step
+		}
+		updated++
+	}
+	if err := m.store.SaveAccounts(accs); err != nil {
+		return 0, err
+	}
+	m.BroadcastConfigSync()
+	m.emitState()
+	if resetAuto {
+		m.addLog("INFO", "HỆ THỐNG", fmt.Sprintf("🔀 Đã chuyển %d acc về Tự động tách khu (K-1)", updated))
+	} else {
+		m.addLog("INFO", "HỆ THỐNG", fmt.Sprintf("🔀 Đã chia khu đều cho %d acc (bắt đầu từ K%d, bước +%d)", updated, startZone, step))
+	}
+	return updated, nil
 }

@@ -74,7 +74,7 @@ window.TAB_TRAIN = {
               <select id="tMapSel" onchange="document.getElementById('tMapId').value=this.value;APP_STATE.dirtyTabs.train=true">${mapOptGroups}</select>
             </div>
             <div class="form-field"><label>Hoặc nhập ID Map tay</label><input id="tMapId" type="number" value="${cfg.farm_map_id ?? 29}" oninput="APP_STATE.dirtyTabs.train=true" /></div>
-            <div class="form-field"><label>Khu Up (-1 = tự chọn khu vắng)</label><input id="tZoneId" type="number" value="${cfg.farm_zone_id ?? -1}" /></div>
+            <div class="form-field"><label>Khu Up (-1 = tự tách/chọn khu vắng; ≥0 = cố định)</label><input id="tZoneId" type="number" value="${cfg.farm_zone_id ?? -1}" /></div>
             <div class="form-field"><label>Đổi khu khi ≥ N người</label><input id="tMaxPl" type="number" min="1" max="30" value="${cfg.max_players_zone ?? 3}" /></div>
             <div class="form-field"><label>Lọc HP quái tối thiểu (0=tắt)</label><input id="tMinHp" type="number" value="${cfg.min_mob_hp || 0}" /></div>
             <div class="form-field"><label>Lọc HP quái tối đa (0=tắt)</label><input id="tMaxHp" type="number" value="${cfg.max_mob_hp || 0}" /></div>
@@ -88,10 +88,10 @@ window.TAB_TRAIN = {
             <div class="form-field"><label>Chỉ đánh quái tên chứa</label><input id="tMobName" value="${FMT.esc(cfg.target_mob_name || "")}" placeholder="vd: khỉ, ốc mượn hồn..." /></div>
           </div>
           <div class="toggle-row">
-            <label class="chk-pill"><input type="checkbox" id="tApplyMapAll" checked /> Áp dụng Map/Khu này cho mọi acc</label>
+            <label class="chk-pill" title="Chỉ tích khi muốn ghi đè Map/Khu chung này lên tất cả acc (xóa khu riêng từng acc)"><input type="checkbox" id="tApplyMapAll" /> Áp dụng Map/Khu này cho mọi acc</label>
             <label class="chk-pill"><input type="checkbox" id="tLockZone" ${cfg.lock_zone ? "checked" : ""} /> Khóa khu hiện tại</label>
             <label class="chk-pill"><input type="checkbox" id="tAvoidCrowd" ${cfg.avoid_crowded ? "checked" : ""} /> Tránh khu đông</label>
-            <label class="chk-pill"><input type="checkbox" id="tAutoSplit" ${cfg.auto_split_zones ? "checked" : ""} /> Tự tách khu liên acc</label>
+            <label class="chk-pill"><input type="checkbox" id="tAutoSplit" ${cfg.auto_split_zones ? "checked" : ""} onchange="TAB_TRAIN.onAutoSplitToggle(this.checked)" /> Tự tách khu liên acc</label>
             <label class="chk-pill"><input type="checkbox" id="tSkipSuper" ${cfg.skip_super_mob ? "checked" : ""} /> Bỏ qua Siêu Quái</label>
             <label class="chk-pill"><input type="checkbox" id="tDodgeBoss" ${cfg.dodge_boss_pk ? "checked" : ""} /> Radar né Boss/PK</label>
           </div>
@@ -190,6 +190,7 @@ window.TAB_TRAIN = {
             </div>
           </div>
           <div class="toggle-row">
+            <label class="chk-pill"><input type="checkbox" id="tAutoFusion" ${cfg.auto_fusion_porata ? "checked" : ""} /> 🔮 Auto Hợp Thể Bông Tai (454/921/1884)</label>
             <label class="chk-pill"><input type="checkbox" id="tAutoGrape" ${cfg.auto_eat_grape ? "checked" : ""} /> Tự ăn Nho</label>
             <label class="chk-pill"><input type="checkbox" id="tHarvestPea" ${cfg.auto_harvest_pea ? "checked" : ""} /> Thu hoạch cây đậu</label>
             <label class="chk-pill"><input type="checkbox" id="tClanBean" ${cfg.auto_ask_clan_bean ? "checked" : ""} /> Xin đậu bang</label>
@@ -209,24 +210,40 @@ window.TAB_TRAIN = {
             <label class="chk-pill"><input type="checkbox" id="tKeepSkh" ${cfg.keep_all_skh ? "checked" : ""} /> Giữ mọi đồ SKH</label>
             <label class="chk-pill"><input type="checkbox" id="tPickAll" ${cfg.pick_all ? "checked" : ""} /> Nhặt tất cả</label>
             <label class="chk-pill"><input type="checkbox" id="tStoreBox" ${cfg.auto_store_house ? "checked" : ""} /> Tự cất SKH/Sao vào Rương</label>
-            <label class="chk-pill"><input type="checkbox" id="tSellTrash" ${cfg.auto_sell_trash ? "checked" : ""} /> Tự bán rác trắng</label>
+            <label class="chk-pill" title="Bán trang bị (Áo/Quần/Găng/Giày/Rađa) không SKH và dưới N sao pha lê tại Santa"><input type="checkbox" id="tSellTrash" ${cfg.auto_sell_trash ? "checked" : ""} /> Tự bán rác trắng (&lt;N sao, ko SKH)</label>
+            <label class="chk-pill"><input type="checkbox" id="tDropItems" ${cfg.auto_drop_items ? "checked" : ""} /> 🗑 Tự vứt item theo ID</label>
+            <label class="chk-pill"><input type="checkbox" id="tUseItems" ${cfg.auto_use_items ? "checked" : ""} /> 🧪 Tự dùng item theo ID</label>
             <label class="chk-pill"><input type="checkbox" id="tBuyBar" ${cfg.auto_buy_gold_bar ? "checked" : ""} /> Tự mua Thỏi Vàng (457)</label>
           </div>
           <div class="form-grid">
             <div class="form-field"><label>Giữ trang bị ≥ N sao pha lê</label><input id="tMinStar" type="number" min="1" max="8" value="${cfg.min_keep_stars ?? 3}" /></div>
             <div class="form-field"><label>Ngưỡng vàng đi mua Thỏi Vàng</label><input id="tBarThr" type="number" value="${cfg.gold_bar_threshold ?? 1900000000}" /></div>
             <div class="form-field"><label>ID vật phẩm nhặt thêm (phẩy)</label><input id="tPickIds" value="${(cfg.pick_item_ids || []).join(",")}" /></div>
+            <div class="form-field"><label>ID item tự vứt tại bãi (khóa SKH/TV/TĐLT/Porata)</label><input id="tDropIds" value="${(cfg.drop_item_ids || []).join(",")}" placeholder="vd: 225, 190..." /></div>
+            <div class="form-field"><label>ID item tự dùng (tự nhận icon buff ItemTime)</label><input id="tUseIds" value="${(cfg.use_item_ids || []).join(",")}" placeholder="vd: 381,382,383,384,385" /></div>
+            <div class="form-field"><label>Chu kỳ dùng lại item ko icon buff (giây)</label><input id="tUseInterval" type="number" min="5" max="7200" value="${cfg.use_item_interval_sec ?? 600}" /></div>
           </div>
         </div>
 
         <div class="pro-card">
-          <div class="pro-card-hdr"><span class="pro-card-title">🏁 7. Mục Tiêu Dừng &amp; Báo Telegram</span></div>
+          <div class="pro-card-hdr"><span class="pro-card-title">🏁 7. Mục Tiêu Dừng, Tự Tắt Theo Ngày &amp; Telegram</span></div>
           <div class="form-grid">
             <div class="form-field"><label>Dừng khi đạt SM (0 = treo mãi)</label><input id="tTPow" type="number" value="${cfg.target_power || 0}" /></div>
             <div class="form-field"><label>Dừng khi đạt Vàng (0 = treo mãi)</label><input id="tTGold" type="number" value="${cfg.target_gold || 0}" /></div>
-            <div class="form-field"><label>Giới hạn thời gian treo (phút)</label><input id="tMaxMin" type="number" value="${cfg.max_online_minutes || 0}" /></div>
+            <div class="form-field">
+              <label>⏰ Tự tắt acc sau N giờ online/ngày (0 = tắt)</label>
+              <input id="tMaxHours" type="number" step="0.5" min="0" max="24" value="${cfg.max_online_minutes ? +(cfg.max_online_minutes / 60).toFixed(2) : 0}" />
+              <div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap">
+                <button type="button" class="btn-xs" onclick="TAB_TRAIN.setMaxHours(0)">Tắt</button>
+                <button type="button" class="btn-xs" onclick="TAB_TRAIN.setMaxHours(3)">3h</button>
+                <button type="button" class="btn-xs" onclick="TAB_TRAIN.setMaxHours(5)">5h</button>
+                <button type="button" class="btn-xs ok" onclick="TAB_TRAIN.setMaxHours(8)">8h (NRO)</button>
+              </div>
+            </div>
+            <div class="form-field"><label>Giờ reset ngày mặc định (sau bảo trì 03:30–04:00)</label><input id="tDailyReset" type="time" value="${FMT.esc(cfg.daily_reset_time || "04:00")}" /></div>
           </div>
           <div class="toggle-row">
+            <label class="chk-pill"><input type="checkbox" id="tAutoMaint" ${cfg.auto_detect_maintenance !== false ? "checked" : ""} /> 🛠 Tự đọc thông báo bảo trì trong game để reset giờ ngày</label>
             <label class="chk-pill"><input type="checkbox" id="tStopTarget" ${cfg.stop_on_target ? "checked" : ""} /> Tự dừng acc &amp; báo Telegram khi chạm mục tiêu</label>
           </div>
         </div>
@@ -243,10 +260,27 @@ window.TAB_TRAIN = {
     if (this._draftCharms.has(id)) { this._draftCharms.delete(id); btn.classList.remove("active"); }
     else { this._draftCharms.add(id); btn.classList.add("active"); }
   },
+  setMaxHours(h) {
+    const inp = document.getElementById("tMaxHours");
+    if (inp) { inp.value = h; APP_STATE.dirtyTabs.train = true; }
+  },
+  onAutoSplitToggle(checked) {
+    APP_STATE.dirtyTabs.train = true;
+    const zEl = document.getElementById("tZoneId");
+    if (checked && zEl && parseInt(zEl.value, 10) >= 0) {
+      zEl.value = -1;
+      FMT.toast("Đã chuyển Khu Up về -1 để Tự tách khu liên acc hoạt động!", "info");
+    }
+  },
 
   async save() {
-    const pickIds = (document.getElementById("tPickIds").value || "")
-      .split(/[,\s;]+/).map((x) => parseInt(x, 10)).filter((n) => Number.isFinite(n) && n > 0);
+    const parseIdList = (elId) => (document.getElementById(elId)?.value || "")
+      .split(/[,\s;]+/).map((x) => parseInt(x, 10)).filter((n) => Number.isFinite(n) && n > 0 && n <= 9999);
+    const pickIds = parseIdList("tPickIds");
+    const dropIds = parseIdList("tDropIds");
+    const useIds = parseIdList("tUseIds");
+    const maxHours = parseFloat(document.getElementById("tMaxHours")?.value || "0") || 0;
+    const maxMins = maxHours > 0 ? Math.min(1440, Math.max(1, Math.round(maxHours * 60))) : 0;
     const applyAll = document.getElementById("tApplyMapAll")?.checked;
     if (applyAll) {
       const overridden = (APP_STATE.snapshot.accounts || [])
@@ -315,6 +349,7 @@ window.TAB_TRAIN = {
       auto_ask_clan_bean: document.getElementById("tClanBean").checked,
       auto_buy_charm: document.getElementById("tAutoCharm").checked,
       auto_up_potential: document.getElementById("tAutoPot").checked,
+      auto_fusion_porata: document.getElementById("tAutoFusion").checked,
 
       auto_pick_gold: document.getElementById("tPickGold").checked,
       auto_pick_gems: document.getElementById("tPickGems").checked,
@@ -322,6 +357,11 @@ window.TAB_TRAIN = {
       pick_all: document.getElementById("tPickAll").checked,
       auto_store_house: document.getElementById("tStoreBox").checked,
       auto_sell_trash: document.getElementById("tSellTrash").checked,
+      auto_drop_items: document.getElementById("tDropItems").checked,
+      drop_item_ids: dropIds,
+      auto_use_items: document.getElementById("tUseItems").checked,
+      use_item_ids: useIds,
+      use_item_interval_sec: parseInt(document.getElementById("tUseInterval").value, 10) || 600,
       auto_buy_gold_bar: document.getElementById("tBuyBar").checked,
       min_keep_stars: parseInt(document.getElementById("tMinStar").value, 10) || 3,
       gold_bar_threshold: parseInt(document.getElementById("tBarThr").value, 10) || 1900000000,
@@ -329,7 +369,9 @@ window.TAB_TRAIN = {
 
       target_power: parseInt(document.getElementById("tTPow").value, 10) || 0,
       target_gold: parseInt(document.getElementById("tTGold").value, 10) || 0,
-      max_online_minutes: parseInt(document.getElementById("tMaxMin").value, 10) || 0,
+      max_online_minutes: maxMins,
+      daily_reset_time: (document.getElementById("tDailyReset")?.value || "04:00").trim(),
+      auto_detect_maintenance: document.getElementById("tAutoMaint").checked,
       stop_on_target: document.getElementById("tStopTarget").checked
     });
     if (ok) { APP_STATE.dirtyTabs.train = false; this._mounted = false; this.render(true); }

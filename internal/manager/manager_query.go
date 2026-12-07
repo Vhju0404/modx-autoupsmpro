@@ -47,6 +47,14 @@ func (m *Manager) Snapshot() model.AppStateSnapshot {
 		} else {
 			rt = model.AccountRuntime{AccountID: a.ID, Status: "stopped", MapID: -1, ZoneID: -1}
 		}
+		if m.daily != nil {
+			limitSec := int64(cfg.MaxOnlineMinutes) * 60
+			onlineSec, hit, offAt := m.daily.readSnapshotLocked(a.ID, a.Server, now, cfg.DailyResetTime, limitSec, rt.Status == "running" || rt.Status == "starting")
+			rt.DailyOnlineSec = onlineSec
+			rt.DailyLimitSec = limitSec
+			rt.DailyLimitHit = hit
+			rt.DailyOffAt = offAt
+		}
 		if rt.Status == "running" || rt.Status == "starting" {
 			summary.RunningCount++
 			if rt.RunningMode == "headless" {

@@ -201,6 +201,9 @@ func (m *Manager) handleEvent(accountID string, e socket.EventPayload) {
 		m.addLog("INFO", uname, "✨ Nhặt đồ hiếm: "+e.Message)
 		m.sendTelegramAlert(fmt.Sprintf("✨ [MOD X UpSM Pro] %s nhặt: %s", uname, e.Message))
 
+	case "server_maintenance":
+		m.RecordServerMaintenance(accountID, e.Message)
+
 	case "stuck", "error":
 		m.mu.Lock()
 		appendAccHistoryLocked(m.getOrCreateRuntimeLocked(accountID), "["+strings.ToUpper(e.Kind)+"] "+e.Message)
@@ -214,6 +217,7 @@ func (m *Manager) handleEvent(accountID string, e socket.EventPayload) {
 
 func (m *Manager) handleDisconnect(accountID string) {
 	m.ClearPendingCaptcha(accountID)
+	m.noteAccountDisconnectedForMaint(accountID)
 	m.mu.Lock()
 	if rt, ok := m.runtimes[accountID]; ok {
 		rt.Connected = false
@@ -231,6 +235,8 @@ func (m *Manager) SendConfigSyncTo(accountID string) {
 		return
 	}
 	cfg := m.store.GetSettings()
+	// Khi QLTK kết nối hub: Go làm chủ hẹn giờ theo ngày (bền qua relog + reset bảo trì), tránh client tự dừng lệch pha
+	cfg.MaxOnlineMinutes = 0
 	_ = m.hub.SendTo(accountID, socket.ServerCmd{
 		Cmd: "config_sync",
 		Data: map[string]interface{}{

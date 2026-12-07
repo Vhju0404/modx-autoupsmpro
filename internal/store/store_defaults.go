@@ -205,9 +205,18 @@ func NormalizeSettings(cfg model.Settings) model.Settings {
 		cfg.MinKeepStars = def.MinKeepStars
 	}
 	cfg.PickItemIDs = normalizeIntList(cfg.PickItemIDs, 1, 9999)
+	cfg.DropItemIDs = normalizeDropItemIDs(cfg.DropItemIDs)
+	cfg.UseItemIDs = normalizeUseItemIDs(cfg.UseItemIDs)
+	if cfg.UseItemIntervalSec < 5 || cfg.UseItemIntervalSec > 7200 {
+		cfg.UseItemIntervalSec = def.UseItemIntervalSec
+	}
 	if cfg.GoldBarThreshold < 500_000_000 {
 		cfg.GoldBarThreshold = def.GoldBarThreshold
 	}
+	if cfg.MaxOnlineMinutes < 0 || cfg.MaxOnlineMinutes > 1440 {
+		cfg.MaxOnlineMinutes = 0
+	}
+	cfg.DailyResetTime = normalizeHHMM(cfg.DailyResetTime, def.DailyResetTime)
 
 	switch strings.ToLower(strings.TrimSpace(cfg.DefaultProxyMode)) {
 	case "direct", "static", "flash":
@@ -339,4 +348,51 @@ func normalizeIntList(in []int, minV, maxV int) []int {
 		}
 	}
 	return out
+}
+
+func normalizeDropItemIDs(in []int) []int {
+	protected := map[int]bool{
+		model.ItemIDPorata1: true,
+		model.ItemIDPorata2: true,
+		model.ItemIDPorata3: true,
+		model.ItemIDGoldBar: true,
+		model.ItemIDTDLT:    true,
+		model.ItemIDNhoTim:  true,
+		model.ItemIDNhoXanh: true,
+		193:                 true, // Capsule kỳ bí
+		194:                 true, // Capsule đặc biệt
+	}
+	raw := normalizeIntList(in, 1, 9999)
+	out := make([]int, 0, len(raw))
+	for _, id := range raw {
+		if !protected[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func normalizeUseItemIDs(in []int) []int {
+	raw := normalizeIntList(in, 1, 9999)
+	out := make([]int, 0, len(raw))
+	for _, id := range raw {
+		if id == model.ItemIDPorata1 || id == model.ItemIDPorata2 || id == model.ItemIDPorata3 {
+			continue
+		}
+		out = append(out, id)
+	}
+	return out
+}
+
+func normalizeHHMM(raw, fallback string) string {
+	s := strings.TrimSpace(raw)
+	parts := strings.Split(s, ":")
+	if len(parts) != 2 {
+		return fallback
+	}
+	var h, m int
+	if _, err := fmt.Sscanf(s, "%d:%d", &h, &m); err != nil || h < 0 || h > 23 || m < 0 || m > 59 {
+		return fallback
+	}
+	return fmt.Sprintf("%02d:%02d", h, m)
 }

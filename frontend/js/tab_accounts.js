@@ -41,6 +41,8 @@ window.TAB_ACCOUNTS = {
           <button class="btn btn-sm btn-danger" onclick="TAB_ACCOUNTS.deleteSelected()">🗑 Xóa Chọn</button>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn btn-sm" onclick="MODALS.openSpreadZonesModal()" title="Chia khu đều hoặc chuyển toàn bộ về tự tách khu">🔀 Chia Khu</button>
+          <button class="btn btn-sm" onclick="API.hotAction('all','reset_daily_time').then(()=>FMT.toast('Đã reset đồng hồ giờ ngày toàn dàn!','success'))" title="Đặt lại đồng hồ online hôm nay về 0">⏱ Reset Giờ Ngày</button>
           <button class="btn btn-sm" onclick="API.hotAction('all','reset_stats').then(()=>FMT.toast('Đã reset đồng hồ đo toàn dàn!','success'))">↺ Reset Đo Hết</button>
           <button class="btn btn-sm" onclick="API.rotateFlashAll().then(r=>FMT.toast('Đã xoay IP FlashProxy cho '+r.rotated+' acc','success')).catch(e=>FMT.toast(e.message,'error'))">🔄 Xoay Flash Hết</button>
         </div>
@@ -60,8 +62,10 @@ window.TAB_ACCOUNTS = {
       const modeIcon = running ? (rt.running_mode === "headless" ? "👻" : "👁") : "•";
       const proxyText = rt.active_proxy || (a.proxy_mode === "flash" ? "⚡ Flash" : (a.proxy ? "Static" : "Mạng nhà"));
       const gbInfo = a.goback_map_id >= 0 ? `M${a.goback_map_id} K${a.goback_zone_id}` : "Auto";
-      const customPin = (a.farm_map_id >= 0 || a.farm_zone_id >= 0)
-        ? ` · <span style="color:var(--gold)">🔒 Riêng ${a.farm_map_id >= 0 ? "M" + a.farm_map_id : ""}${a.farm_zone_id >= 0 ? "K" + a.farm_zone_id : ""}</span>`
+      const effMap = a.farm_map_id >= 0 ? a.farm_map_id : settings.farm_map_id;
+      const zoneTag = a.farm_zone_id >= 0 ? `🔒 K${a.farm_zone_id}` : (settings.farm_zone_id >= 0 ? `K${settings.farm_zone_id}` : "KAuto");
+      const dailyLine = (rt.daily_limit_sec > 0 || rt.daily_online_sec > 0)
+        ? `<div class="mono" style="font-size:10.5px;margin-top:2px;color:${rt.daily_limit_hit ? "var(--red)" : "var(--text-dim)"}">⏱ ${FMT.dur(rt.daily_online_sec || 0)}${rt.daily_limit_sec > 0 ? ` / ${FMT.dur(rt.daily_limit_sec)}` : ""}${rt.daily_off_at ? ` (tắt ~${rt.daily_off_at})` : ""}${rt.daily_limit_hit ? " · ĐỦ GIỜ" : ""}</div>`
         : "";
 
       return `
@@ -80,11 +84,15 @@ window.TAB_ACCOUNTS = {
             <div class="mono" style="font-size:11px;color:var(--text-dim)">${FMT.num(st.gold_per_hour)} v/h · ${rt.tdlt_active ? "🟢 TĐLT" : "⚪ Chay"}</div>
           </td>
           <td>
-            <div style="font-size:11.5px">${mapLbl}</div>
-            <div class="text-muted mono" style="font-size:10.5px">Goback: ${gbInfo}${customPin} · ${rt.ram_mb || 0}MB</div>
+            <div style="font-size:11.5px;display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+              <span>${mapLbl}</span>
+              <button class="btn-xs" title="Chọn nhanh Map/Khu riêng cho acc này" onclick="TAB_ACCOUNTS.quickZone('${a.id}')">🗺 M${effMap}·${zoneTag}</button>
+            </div>
+            <div class="text-muted mono" style="font-size:10.5px">Goback: ${gbInfo} · ${rt.ram_mb || 0}MB</div>
           </td>
           <td>
             <span class="badge ${statusCls}">${FMT.esc(rt.status_text || rt.status || "stopped")}</span>
+            ${dailyLine}
             ${rt.last_error ? `<div class="text-red" style="font-size:10.5px">${FMT.esc(rt.last_error)}</div>` : ""}
           </td>
           <td>
@@ -100,6 +108,7 @@ window.TAB_ACCOUNTS = {
                    <button class="btn-xs" title="Reset đồng hồ đo" onclick="API.hotAction('${a.id}','reset_stats').then(()=>FMT.toast('Đã reset thống kê','success'))">↺</button>
                    <button class="btn-xs" title="${rt.paused ? "Tiếp tục" : "Tạm dừng"}" onclick="API.hotAction('${a.id}','${rt.paused ? "resume" : "pause"}')">${rt.paused ? "▶" : "⏸"}</button>
                    <button class="btn-xs danger" title="Dừng" onclick="API.stopAccounts({ids:['${a.id}']})">⏹</button>`}
+              <button class="btn-xs" title="Reset đồng hồ giờ online ngày của acc này" onclick="API.hotAction('${a.id}','reset_daily_time').then(()=>FMT.toast('Đã reset giờ ngày!','success'))">⏱</button>
               <button class="btn-xs" title="Xoay IP FlashProxy mới (0s cooldown)" onclick="API.rotateFlashAccount('${a.id}').then(r=>FMT.toast('IP mới: '+r.proxy,'success')).catch(e=>FMT.toast(e.message,'error'))">🔄</button>
               <button class="btn-xs" title="Sửa tài khoản" onclick="TAB_ACCOUNTS.editOne('${a.id}')">✎</button>
             </div>
@@ -143,6 +152,10 @@ window.TAB_ACCOUNTS = {
   editOne(id) {
     const row = (APP_STATE.snapshot.accounts || []).find((r) => r.account.id === id);
     if (row) MODALS.openAccountModal(row.account);
+  },
+  quickZone(id) {
+    const row = (APP_STATE.snapshot.accounts || []).find((r) => r.account.id === id);
+    if (row) MODALS.openAccountZoneModal(row.account);
   },
   async startOne(id, headless) {
     try { await API.startAccounts({ ids: [id], headless }); }

@@ -121,6 +121,9 @@ pub async fn run_farm_session(
                         let _ = conn.send(&tx::kyc_char_info()).await;
                         st.phase = ScreenPhase::SyncingStatic;
                     }
+                    while let Some(sys_msg) = st.pending_maint_queue.pop() {
+                        fsm.report_maintenance_if_detected(&sys_msg, now_ms);
+                    }
                     if let Some(dlg) = st.pending_dialog_queue.pop() {
                         let f = fold_vi(&dlg);
                         if f.contains("saitaikhoan") || f.contains("saimatkhau") || f.contains("bikhoa") {
@@ -143,6 +146,7 @@ pub async fn run_farm_session(
                             fsm.fsm_state = "Cooldown".into();
                             fsm.status_text = format!("Chờ server {}s · {}", secs, short);
                             if let Some(h) = hub.as_ref() {
+                                h.flush_outbound(&mut fsm);
                                 h.send_telemetry(&st, &fsm, &world, now_ms);
                             }
                             retry_wait_secs = Some(secs + 1);

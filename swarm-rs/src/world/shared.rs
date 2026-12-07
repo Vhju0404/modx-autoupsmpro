@@ -30,6 +30,7 @@ pub struct ItemTemplateMeta {
     pub gender: i8,
     pub name: String,
     pub str_require: i32,
+    pub icon_id: i16,
 }
 
 #[allow(dead_code)]
@@ -268,6 +269,14 @@ impl SharedWorld {
             .read()
             .ok()
             .and_then(|m| m.items.get(&tpl_id).map(|t| t.item_type))
+            .unwrap_or(-1)
+    }
+
+    pub fn item_icon_id(&self, tpl_id: i16) -> i16 {
+        self.meta
+            .read()
+            .ok()
+            .and_then(|m| m.items.get(&tpl_id).map(|t| t.icon_id))
             .unwrap_or(-1)
     }
 

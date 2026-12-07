@@ -417,6 +417,13 @@ pub fn clan_ask_bean() -> Packet {
     pkt(-51, w)
 }
 
+/// `Service.funsion(type)` -> `cmd=125` (confirm Porata/fusion animation when server sends fusion 4/5).
+pub fn fusion(fusion_type: i8) -> Packet {
+    let mut w = Writer::with_capacity(1);
+    w.write_i8(fusion_type);
+    pkt(125, w)
+}
+
 /// `Service.giaodich(action, playerId, index, num)` -> `cmd=-86`.
 /// `action`: 0=invite, 1=accept, 2=put item, 3=cancel, 4=remove item, 5=lock, 7=confirm.
 pub fn giaodich(action: i8, player_id: i32, index: i8, num: i32) -> Packet {

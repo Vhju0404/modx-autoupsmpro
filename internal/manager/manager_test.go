@@ -2,6 +2,7 @@ package manager
 
 import (
 	"testing"
+	"time"
 
 	"auto-up-sm-pro/internal/model"
 	"auto-up-sm-pro/internal/socket"
@@ -119,5 +120,141 @@ func TestTelemetryETABossRadarAndGobackCapture(t *testing.T) {
 	reloaded, ok := st.GetAccountByID(acc1.ID)
 	if !ok || reloaded.GobackMapID != 29 || reloaded.GobackZoneID != 4 || reloaded.GobackX != 612 || reloaded.GobackY != 336 || !reloaded.GobackUseCoords {
 		t.Fatalf("goback_captured failed to persist: %+v", reloaded)
+	}
+}
+
+func TestDailyCycleMaintenanceResetAndSpreadZones(t *testing.T) {
+	loc := time.FixedZone("VN", 7*3600)
+	before4 := time.Date(2026, 12, 8, 3, 45, 0, 0, loc)
+	after4 := time.Date(2026, 12, 8, 4, 1, 0, 0, loc)
+	if k := ComputeDailyCycleKey(before4, "04:00"); k != "2026-12-07" {
+		t.Fatalf("03:45 should belong to previous cycle 2026-12-07, got %q", k)
+	}
+	if k := ComputeDailyCycleKey(after4, "04:00"); k != "2026-12-08" {
+		t.Fatalf("04:01 should belong to new cycle 2026-12-08, got %q", k)
+	}
+	// Server mở sớm lúc 03:58 -> upcomingMaintCycleKey phải ra 2026-12-08 để 04:00 không reset lần 2
+	earlyOpen := time.Date(2026, 12, 8, 3, 58, 0, 0, loc)
+	if k := upcomingMaintCycleKey(earlyOpen, "04:00"); k != "2026-12-08" {
+		t.Fatalf("03:58 early maintenance reopen should stamp 2026-12-08, got %q", k)
+	}
+
+	dir := t.TempDir()
+	st, err := store.New(dir)
+	if err != nil {
+		t.Fatalf("store.New: %v", err)
+	}
+	cfg := st.GetSettings()
+	cfg.MaxOnlineMinutes = 480 // 8h
+	cfg.DailyResetTime = "04:00"
+	cfg.AutoDetectMaintenance = true
+	_, _ = st.SaveSettings(cfg)
+
+	a1, _ := st.UpsertAccount(model.Account{Username: "sv1_a", Password: "p", Server: "sv1", Enabled: true, FarmMapID: 29, FarmZoneID: -1})
+	a2, _ := st.UpsertAccount(model.Account{Username: "sv1_b", Password: "p", Server: "sv1", Enabled: true, FarmMapID: 29, FarmZoneID: -1})
+	a3, _ := st.UpsertAccount(model.Account{Username: "sv2_a", Password: "p", Server: "sv2", Enabled: true, FarmMapID: 29, FarmZoneID: -1})
+
+	mgr := New(st, nil)
+	// Chia khu đều theo từng cụm (SV, Map): sv1_a->K1, sv1_b->K2, sv2_a->K1
+	n, err := mgr.SpreadAccountZones(nil, 1, 1, false)
+	if err != nil || n != 3 {
+		t.Fatalf("SpreadAccountZones failed: n=%d err=%v", n, err)
+	}
+	g1, _ := st.GetAccountByID(a1.ID)
+	g2, _ := st.GetAccountByID(a2.ID)
+	g3, _ := st.GetAccountByID(a3.ID)
+	if g1.FarmZoneID != 1 || g2.FarmZoneID != 2 || g3.FarmZoneID != 1 {
+		t.Fatalf("unexpected spread zones: g1=%d g2=%d g3=%d", g1.FarmZoneID, g2.FarmZoneID, g3.FarmZoneID)
+	}
+
+	// Simulate online accumulation & persistence across reload
+	mgr.mu.Lock()
+	r1 := mgr.daily.ensureRecordLocked(a1.ID, a1.Server, time.Now(), "04:00")
+	r1.OnlineSec = 480 * 60 // 8h
+	r3 := mgr.daily.ensureRecordLocked(a3.ID, a3.Server, time.Now(), "04:00")
+	r3.OnlineSec = 1000
+	mgr.daily.dirty = true
+	mgr.daily.saveLocked(true)
+	mgr.mu.Unlock()
+
+	if !mgr.HasReachedDailyLimit(a1.ID) {
+		t.Fatalf("expected a1 to hit daily 8h limit")
+	}
+	if mgr.HasReachedDailyLimit(a3.ID) {
+		t.Fatalf("expected a3 under daily limit")
+	}
+
+	// Live maintenance while accs are STILL ONLINE (e.g. "Server sẽ bảo trì sau 10 phút") MUST NOT reset before an actual disconnect!
+	mgr.mu.Lock()
+	mgr.runtimes[a2.ID] = &model.AccountRuntime{AccountID: a2.ID, Status: "running", Connected: true, MapID: 29, ZoneID: 2}
+	mgr.mu.Unlock()
+	longNotice := "Thông báo hệ thống: Server sẽ bảo trì định kỳ sau 10 phút nữa, các chiến binh hãy thoát game an toàn để bảo toàn dữ liệu tiếng Việt không bị lỗi UTF-8!"
+	mgr.RecordServerMaintenance(a1.ID, longNotice)
+	// Giả lập đã trôi 5 phút nhưng server chưa rớt mạng -> tuyệt đối KHÔNG được reset sớm!
+	mgr.mu.Lock()
+	mgr.daily.state.MaintPendingBySv["sv1"] = time.Now().Add(-5 * time.Minute).Unix()
+	mgr.mu.Unlock()
+	mgr.TickDailyLimits()
+	if !mgr.HasReachedDailyLimit(a1.ID) {
+		t.Fatalf("must NOT reset daily timer before an actual server disconnect")
+	}
+
+	// Verify UTF-8 rune-safe truncation in LastMaintNoticeSv (no invalid replacement rune)
+	mgr.mu.RLock()
+	savedNotice := mgr.daily.state.LastMaintNoticeSv["sv1"]
+	mgr.mu.RUnlock()
+	for _, r := range savedNotice {
+		if r == '\uFFFD' {
+			t.Fatalf("UTF-8 notice corrupted by byte slice: %q", savedNotice)
+		}
+	}
+
+	// Now actual disconnect happens -> server comes back online -> sv1 resets, sv2 stays intact!
+	mgr.noteAccountDisconnectedForMaint(a1.ID)
+	mgr.TickDailyLimits()
+
+	if mgr.HasReachedDailyLimit(a1.ID) {
+		t.Fatalf("expected sv1 maintenance reset to clear a1 daily counter after real disconnect")
+	}
+
+	// Verify AvoidFarmZonesFor uses target farm map (29), NOT intermediate xmap transit map (27)
+	mgr.mu.Lock()
+	mgr.runtimes[a1.ID] = &model.AccountRuntime{AccountID: a1.ID, Status: "running", Connected: true, MapID: 27, ZoneID: 9}
+	mgr.runtimes[a2.ID] = &model.AccountRuntime{AccountID: a2.ID, Status: "running", Connected: true, MapID: 29, ZoneID: 5}
+	mgr.mu.Unlock()
+	avoidA1 := mgr.AvoidFarmZonesFor(a1.ID)
+	found5 := false
+	for _, z := range avoidA1 {
+		if z == 5 {
+			found5 = true
+		}
+	}
+	if !found5 {
+		t.Fatalf("expected AvoidFarmZonesFor while xmapping through M27 to still return target M29 zone 5, got %v", avoidA1)
+	}
+	snap := mgr.Snapshot()
+	var sv2Sec int64
+	for _, row := range snap.Accounts {
+		if row.Account.ID == a3.ID {
+			sv2Sec = row.Runtime.DailyOnlineSec
+		}
+	}
+	if sv2Sec != 1000 {
+		t.Fatalf("sv2 counter should remain untouched at 1000s, got %d", sv2Sec)
+	}
+
+	// Reload new dailyTracker from disk and verify persistence
+	dt2 := newDailyTracker(dir)
+	if rec := dt2.state.Accounts[a3.ID]; rec == nil || rec.OnlineSec != 1000 {
+		t.Fatalf("daily_runtime.json did not persist sv2 online seconds: %+v", rec)
+	}
+
+	// ResetAuto restores all FarmZoneID to -1
+	if _, err := mgr.SpreadAccountZones(nil, 0, 1, true); err != nil {
+		t.Fatalf("SpreadAccountZones resetAuto failed: %v", err)
+	}
+	g1After, _ := st.GetAccountByID(a1.ID)
+	if g1After.FarmZoneID != -1 {
+		t.Fatalf("expected FarmZoneID=-1 after resetAuto, got %d", g1After.FarmZoneID)
 	}
 }

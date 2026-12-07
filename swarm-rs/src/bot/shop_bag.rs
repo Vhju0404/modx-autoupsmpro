@@ -1,8 +1,12 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::bot::combat::{is_skh_slot, item_star_count};
 use crate::bot::goback::GobackState;
-use crate::bot::profile::{TrainProfile, ITEM_GOLD_BAR, ITEM_NHO_TIM, ITEM_NHO_XANH, ITEM_TDLT};
+use crate::bot::profile::{
+    TrainProfile, ITEM_GOLD_BAR, ITEM_NHO_TIM, ITEM_NHO_XANH, ITEM_PORATA_1, ITEM_PORATA_2,
+    ITEM_PORATA_3, ITEM_TDLT,
+};
 use crate::proto::codec::Packet;
 use crate::proto::tx;
 use crate::state::SessionState;
@@ -33,6 +37,12 @@ pub struct ShopBagRunner {
     last_shop_act_ms: i64,
     last_charm_bought_ms: i64,
     last_tdlt_fail_ms: i64,
+    last_fusion_use_ms: i64,
+    last_drop_ms: i64,
+    pending_drop_slot: Option<(i8, i64)>,
+    last_auto_use_global_ms: i64,
+    last_use_item_ms: HashMap<i16, i64>,
+    known_buff_icon: HashMap<i16, bool>,
     charm_cursor: usize,
 }
 
@@ -75,8 +85,9 @@ impl ShopBagRunner {
 
     pub fn tick_passive(
         &mut self,
-        st: &SessionState,
+        st: &mut SessionState,
         p: &TrainProfile,
+        world: &Arc<SharedWorld>,
         now_ms: i64,
         out_pkts: &mut Vec<Packet>,
     ) {
@@ -121,6 +132,81 @@ impl ShopBagRunner {
             ) {
                 self.last_potential_ms = now_ms;
                 out_pkts.push(tx::up_potential(stat, batch));
+            }
+        }
+        // 5. Auto Hợp Thể Bông Tai Porata (1884 -> 921 -> 454): chỉ bấm khi !is_fused + giãn >= 13s chống tách ngược
+        if p.auto_fusion_porata
+            && !st.is_fused
+            && st.map_entered_ms > 0
+            && now_ms - st.map_entered_ms >= 1500
+            && (self.last_fusion_use_ms == 0 || now_ms - self.last_fusion_use_ms >= 13_000)
+        {
+            if let Some(slot) = pick_porata_slot(st) {
+                self.last_fusion_use_ms = now_ms;
+                out_pkts.push(tx::use_item(0, 1, slot, -1));
+            }
+        }
+        // 6. Auto Vứt Item theo ID ngay tại bãi (cmd=-43 bước 1 xin vứt -> bước 2 xác nhận có khóa slot + thời gian + kiểm lại item)
+        if let Some((_, sent_ms)) = self.pending_drop_slot {
+            if now_ms - sent_ms > 4000 {
+                self.pending_drop_slot = None;
+            }
+        }
+        if let Some((act, wh, idx)) = st.pending_drop_confirm.take() {
+            if p.auto_drop_items && wh == 1 && (act == 0 || act == 1) {
+                if let Some((exp_slot, sent_ms)) = self.pending_drop_slot {
+                    if exp_slot == idx && now_ms - sent_ms <= 4000 && is_slot_allowed_to_drop(st, idx, p, world) {
+                        self.pending_drop_slot = None;
+                        self.last_drop_ms = now_ms;
+                        let confirm_type = if act != 0 { 2 } else { 3 };
+                        out_pkts.push(tx::use_item(confirm_type, wh, idx, -1));
+                    }
+                }
+            }
+        } else if p.auto_drop_items && !p.drop_item_ids.is_empty() && self.pending_drop_slot.is_none() && now_ms - self.last_drop_ms >= 750 {
+            if let Some(slot) = find_droppable_slot(st, p, world) {
+                self.pending_drop_slot = Some((slot, now_ms));
+                self.last_drop_ms = now_ms;
+                out_pkts.push(tx::use_item(1, 1, slot, -1));
+            }
+        }
+        // 7. Auto Sử Dụng Item theo ID (nhận biết icon buff trong item_times + retry 15s nếu gói rớt + chu kỳ dự phòng)
+        if p.auto_use_items
+            && !p.use_item_ids.is_empty()
+            && st.map_entered_ms > 0
+            && now_ms - st.map_entered_ms >= 1500
+            && (self.last_auto_use_global_ms == 0 || now_ms - self.last_auto_use_global_ms >= 850)
+        {
+            let interval_ms = (p.use_item_interval_sec.clamp(5, 7200) as i64) * 1000;
+            for &tpl_id in &p.use_item_ids {
+                if is_porata_id(tpl_id) {
+                    continue;
+                }
+                let Some(slot) = find_bag_slot(st, tpl_id) else {
+                    continue;
+                };
+                let icon_id = world.item_icon_id(tpl_id);
+                let buff_active = icon_id > 0
+                    && st.item_times.get(&icon_id).map(|&exp| exp > now_ms).unwrap_or(false);
+                if buff_active {
+                    self.known_buff_icon.insert(tpl_id, true);
+                    continue;
+                }
+                let last_used = self.last_use_item_ms.get(&tpl_id).copied().unwrap_or(0);
+                let known_buff = self.known_buff_icon.get(&tpl_id).copied().unwrap_or(false);
+                let due = if last_used == 0 {
+                    true
+                } else if known_buff {
+                    now_ms - last_used >= 15_000
+                } else {
+                    now_ms - last_used >= interval_ms
+                };
+                if due {
+                    self.last_use_item_ms.insert(tpl_id, now_ms);
+                    self.last_auto_use_global_ms = now_ms;
+                    out_pkts.push(tx::use_item(0, 1, slot, -1));
+                    break;
+                }
             }
         }
     }
@@ -410,6 +496,58 @@ fn find_storable_slot(st: &SessionState, p: &TrainProfile) -> Option<i8> {
     None
 }
 
+pub fn is_porata_id(tpl_id: i16) -> bool {
+    matches!(tpl_id, ITEM_PORATA_1 | ITEM_PORATA_2 | ITEM_PORATA_3)
+}
+
+pub fn pick_porata_slot(st: &SessionState) -> Option<i8> {
+    find_bag_slot(st, ITEM_PORATA_3)
+        .or_else(|| find_bag_slot(st, ITEM_PORATA_2))
+        .or_else(|| find_bag_slot(st, ITEM_PORATA_1))
+}
+
+pub fn is_protected_drop_item(tpl_id: i16, item_type: i8) -> bool {
+    item_type == 6
+        || matches!(
+            tpl_id,
+            ITEM_PORATA_1
+                | ITEM_PORATA_2
+                | ITEM_PORATA_3
+                | ITEM_GOLD_BAR
+                | ITEM_TDLT
+                | ITEM_NHO_TIM
+                | ITEM_NHO_XANH
+                | 193
+                | 194
+        )
+}
+
+pub fn is_slot_allowed_to_drop(st: &SessionState, slot_idx: i8, p: &TrainProfile, world: &Arc<SharedWorld>) -> bool {
+    let Some(it) = st.bag.iter().flatten().find(|it| it.index_ui == slot_idx) else {
+        return false;
+    };
+    if it.quantity <= 0 || !p.drop_item_ids.contains(&it.template_id) {
+        return false;
+    }
+    let t = world.item_type(it.template_id);
+    if is_protected_drop_item(it.template_id, t) || is_skh_slot(it) {
+        return false;
+    }
+    if (0..=4).contains(&t) && item_star_count(it) >= p.min_keep_stars {
+        return false;
+    }
+    true
+}
+
+pub fn find_droppable_slot(st: &SessionState, p: &TrainProfile, world: &Arc<SharedWorld>) -> Option<i8> {
+    for it in st.bag.iter().flatten() {
+        if is_slot_allowed_to_drop(st, it.index_ui, p, world) {
+            return Some(it.index_ui);
+        }
+    }
+    None
+}
+
 fn find_trash_slot(st: &SessionState, p: &TrainProfile, world: &Arc<SharedWorld>) -> Option<i8> {
     for it in st.bag.iter().flatten() {
         let t = world.item_type(it.template_id);
@@ -439,11 +577,183 @@ fn find_menu_idx(options: &[String], hints: &[&str]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::proto::codec::{Packet, Writer};
+    use crate::proto::rx::handle_packet;
+    use crate::state::{ItemOption, ItemSlot};
+    use crate::world::shared::ItemTemplateMeta;
+    use std::path::Path;
 
     #[test]
     fn potential_upgrade_batching() {
         assert_eq!(ShopBagRunner::decide_potential("balanced", 80_000_000, 1000, 50_000, 2000, 0, 0, 0), Some((0, 100)));
         assert_eq!(ShopBagRunner::decide_potential("sd_first", 5_000_000, 50_000, 50_000, 2000, 0, 0, 0), Some((2, 10)));
         assert_eq!(ShopBagRunner::decide_potential("custom", 5_000_000, 200_000, 200_000, 10_000, 100_000, 100_000, 5000), None);
+    }
+
+    #[test]
+    fn porata_fusion_picks_highest_tier_and_guards_against_unfuse() {
+        let world = SharedWorld::load(Path::new("."));
+        let mut st = SessionState::default();
+        st.char_id = 777;
+        st.map_entered_ms = 1000;
+        st.is_fused = false;
+        st.bag = vec![
+            Some(ItemSlot { index_ui: 0, template_id: ITEM_PORATA_1, quantity: 1, options: vec![] }),
+            Some(ItemSlot { index_ui: 1, template_id: ITEM_PORATA_3, quantity: 1, options: vec![] }),
+        ];
+        let mut p = TrainProfile::default();
+        p.auto_fusion_porata = true;
+        let mut runner = ShopBagRunner::default();
+        let mut out = Vec::new();
+
+        // Trước 1.5s map settle -> chưa bấm
+        runner.tick_passive(&mut st, &p, &world, 2000, &mut out);
+        assert!(out.is_empty());
+
+        // Sau 1.5s -> chọn Porata C3 (slot 1), phát cmd=-43 (0, 1, 1)
+        runner.tick_passive(&mut st, &p, &world, 3000, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].cmd, -43);
+        assert_eq!(out[0].data, vec![0, 1, 1]);
+
+        // Trong cooldown 13s -> tuyệt đối không bấm lần 2 gây tách ngược
+        out.clear();
+        runner.tick_passive(&mut st, &p, &world, 10_000, &mut out);
+        assert!(out.is_empty());
+
+        // Nhận gói cmd=125 fusion=4 -> cập nhật is_fused=true + trả lời tx::fusion(4)
+        let mut w = Writer::with_capacity(8);
+        w.write_i8(4);
+        w.write_i32(777);
+        let replies = handle_packet(&Packet { cmd: 125, data: w.into_bytes() }, &mut st, &world, 11_000);
+        assert!(st.is_fused);
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].cmd, 125);
+        assert_eq!(replies[0].data, vec![4]);
+
+        // Đang hợp thể -> hết cooldown vẫn không bấm
+        runner.tick_passive(&mut st, &p, &world, 30_000, &mut out);
+        assert!(out.is_empty());
+
+        // Bị tách bất ngờ (cmd=125 fusion=1) -> tự hợp thể lại ngay sau cooldown
+        let mut w2 = Writer::with_capacity(8);
+        w2.write_i8(1);
+        w2.write_i32(777);
+        let _ = handle_packet(&Packet { cmd: 125, data: w2.into_bytes() }, &mut st, &world, 31_000);
+        assert!(!st.is_fused);
+        runner.tick_passive(&mut st, &p, &world, 32_000, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].data, vec![0, 1, 1]);
+    }
+
+    #[test]
+    fn auto_drop_protects_valuables_and_completes_cmd_minus_43_confirm() {
+        let world = SharedWorld::load(Path::new("."));
+        {
+            let mut m = world.meta.write().unwrap();
+            m.items.insert(0, ItemTemplateMeta { id: 0, item_type: 0, gender: 0, name: "Ao".into(), str_require: 0, icon_id: 1 });
+            m.items.insert(225, ItemTemplateMeta { id: 225, item_type: 27, gender: 3, name: "Manh".into(), str_require: 0, icon_id: 2 });
+        }
+        let mut st = SessionState::default();
+        st.bag = vec![
+            Some(ItemSlot { index_ui: 0, template_id: ITEM_GOLD_BAR, quantity: 5, options: vec![] }),
+            Some(ItemSlot { index_ui: 1, template_id: 0, quantity: 1, options: vec![ItemOption { id: 127, param: 0 }] }), // SKH
+            Some(ItemSlot { index_ui: 2, template_id: 225, quantity: 3, options: vec![] }),
+        ];
+        let mut p = TrainProfile::default();
+        p.auto_drop_items = true;
+        p.drop_item_ids = vec![ITEM_GOLD_BAR, 0, 225];
+        let mut runner = ShopBagRunner::default();
+        let mut out = Vec::new();
+
+        // Unsolicited cmd=-43 khi bot KHÔNG phát lệnh vứt (hoặc sai slot/where=0) -> tuyệt đối không bấm YES mù!
+        st.pending_drop_confirm = Some((1, 0, 2));
+        runner.tick_passive(&mut st, &p, &world, 1500, &mut out);
+        assert!(out.is_empty(), "must ignore unsolicited cmd=-43 where=0");
+        st.pending_drop_confirm = Some((1, 1, 2));
+        runner.tick_passive(&mut st, &p, &world, 1600, &mut out);
+        assert!(out.is_empty(), "must ignore unsolicited cmd=-43 without pending_drop_slot");
+
+        // Chỉ được phép vứt slot 2 (ID 225), bỏ qua Thỏi vàng (457) và đồ SKH (slot 1)
+        runner.tick_passive(&mut st, &p, &world, 2000, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].cmd, -43);
+        assert_eq!(out[0].data, vec![1, 1, 2]);
+
+        // Server trả về cmd=-43 (itemAction=1, where=1, index=2, info="...")
+        let mut w = Writer::with_capacity(16);
+        w.write_i8(1);
+        w.write_i8(1);
+        w.write_i8(2);
+        w.write_utf("Ban co muon vut?");
+        let _ = handle_packet(&Packet { cmd: -43, data: w.into_bytes() }, &mut st, &world, 2100);
+        assert_eq!(st.pending_drop_confirm, Some((1, 1, 2)));
+
+        // Tick kế tiếp tự gửi xác nhận type=2 (vứt)
+        out.clear();
+        runner.tick_passive(&mut st, &p, &world, 2200, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].cmd, -43);
+        assert_eq!(out[0].data, vec![2, 1, 2]);
+    }
+
+    #[test]
+    fn auto_use_items_respects_buff_icon_and_interval() {
+        let world = SharedWorld::load(Path::new("."));
+        {
+            let mut m = world.meta.write().unwrap();
+            m.items.insert(381, ItemTemplateMeta { id: 381, item_type: 29, gender: 3, name: "Cuong No".into(), str_require: 0, icon_id: 2754 });
+            m.items.insert(999, ItemTemplateMeta { id: 999, item_type: 27, gender: 3, name: "NoIcon".into(), str_require: 0, icon_id: -1 });
+        }
+        let mut st = SessionState::default();
+        st.map_entered_ms = 1000;
+        st.bag = vec![
+            Some(ItemSlot { index_ui: 0, template_id: ITEM_PORATA_1, quantity: 1, options: vec![] }),
+            Some(ItemSlot { index_ui: 1, template_id: 381, quantity: 5, options: vec![] }),
+            Some(ItemSlot { index_ui: 2, template_id: 999, quantity: 5, options: vec![] }),
+        ];
+        let mut p = TrainProfile::default();
+        p.auto_use_items = true;
+        p.use_item_ids = vec![ITEM_PORATA_1, 381, 999];
+        p.use_item_interval_sec = 30;
+        let mut runner = ShopBagRunner::default();
+        let mut out = Vec::new();
+
+        // Lần đầu: bỏ qua Porata (454), dùng 381 (slot 1)
+        runner.tick_passive(&mut st, &p, &world, 3000, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].data, vec![0, 1, 1]);
+
+        // Server bật icon buff 2754 tới 60_000ms -> lượt sau dùng tiếp 999 (slot 2), không dùng lại 381
+        st.item_times.insert(2754, 60_000);
+        out.clear();
+        runner.tick_passive(&mut st, &p, &world, 4000, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].data, vec![0, 1, 2]);
+
+        // Khi buff 2754 còn hạn -> không dùng gì
+        out.clear();
+        runner.tick_passive(&mut st, &p, &world, 20_000, &mut out);
+        assert!(out.is_empty());
+
+        // Khi 999 đủ chu kỳ 30s (34_000ms) -> dùng lại 999; 381 vẫn đang có buff nên chưa dùng
+        runner.tick_passive(&mut st, &p, &world, 34_500, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].data, vec![0, 1, 2]);
+
+        // Khi buff 2754 hết hạn (61_000ms) -> dùng lại 381 ngay lập tức
+        out.clear();
+        runner.tick_passive(&mut st, &p, &world, 61_000, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].data, vec![0, 1, 1]);
+
+        // Nếu gói re-buff 61_000ms bị rớt (buff 2754 vẫn không lên) -> thử lại sau 15s (76_000ms), KHÔNG ngủ đông 10 phút!
+        p.use_item_interval_sec = 600;
+        out.clear();
+        runner.tick_passive(&mut st, &p, &world, 70_000, &mut out);
+        assert!(out.is_empty());
+        runner.tick_passive(&mut st, &p, &world, 76_500, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].data, vec![0, 1, 1]);
     }
 }

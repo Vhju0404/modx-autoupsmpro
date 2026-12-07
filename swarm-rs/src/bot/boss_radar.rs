@@ -91,6 +91,13 @@ impl BossRadar {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bot::fsm::BotFsm;
+    use crate::bot::profile::TrainProfile;
+    use crate::state::{ScreenPhase, ZoneEntry};
+    use crate::world::graph::MapGraph;
+    use crate::world::shared::SharedWorld;
+    use std::path::Path;
+    use std::sync::Arc;
 
     #[test]
     fn radar_blacklists_after_two_deaths() {
@@ -99,5 +106,50 @@ mod tests {
         assert!(r.record_death(29, 3, 50_000));
         assert!(r.is_blacklisted(29, 3, 100_000));
         assert!(!r.is_blacklisted(29, 3, 700_000));
+    }
+
+    #[test]
+    fn pending_zone_switch_completes_when_zone_list_arrives() {
+        let world = SharedWorld::load(Path::new("."));
+        let graph = Arc::new(MapGraph::nro_default());
+        let mut prof = TrainProfile::default();
+        prof.farm_map_id = 29;
+        prof.farm_zone_id = -1;
+        prof.auto_split_zones = true;
+        prof.avoid_farm_zones = vec![0];
+        prof.train_mode = "chay".into();
+        let mut fsm = BotFsm::new(prof);
+
+        let mut st = SessionState::default();
+        st.phase = ScreenPhase::InWorld;
+        st.char_name = "Tester".into();
+        st.hp = 10_000;
+        st.hp_max = 10_000;
+        st.mp = 10_000;
+        st.mp_max = 10_000;
+        st.map_id = 29;
+        st.zone_id = 0;
+        st.map_entered_ms = 1000;
+        st.zones_updated_ms = 0; // chưa có danh sách khu
+
+        // 1. Go ra lệnh tách khu tránh K0 -> chưa có cache khu nên gửi cmd=29 (open_ui_zone) & đặt cờ pending
+        let mut out = Vec::new();
+        fsm.request_switch_zone(None, &[0], &st, 2000, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].cmd, 29);
+
+        // 2. Danh sách khu về (K0: 2 người, K1: 0 người) -> tick kế tiếp phải lập tức nhảy sang K1 (cmd=21, data=[1])
+        st.zones = vec![
+            ZoneEntry { zone_id: 0, num_players: 2, max_players: 15 },
+            ZoneEntry { zone_id: 1, num_players: 0, max_players: 15 },
+        ];
+        st.zones_updated_ms = 2200;
+        out.clear();
+        fsm.tick(&mut st, &world, &graph, 2300, &mut out);
+        assert!(
+            out.iter().any(|p| p.cmd == 21 && p.data == vec![1]),
+            "expected immediate zone switch to K1 once zone list arrived, got {:?}",
+            out
+        );
     }
 }

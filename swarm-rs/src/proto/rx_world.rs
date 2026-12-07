@@ -130,6 +130,23 @@ pub fn handle_sub_command(
             st.body = read_item_array(rd)?;
             st.bag = read_item_array(rd)?;
             st.box_items = read_item_array(rd)?;
+            // Đuôi gói sub=0 theo Controller.cs:5607-5622: idHead/idAvatar table + 3 charId shorts + isNhapThe byte
+            if let Ok(n_head) = rd.read_i16() {
+                let mut tail_ok = n_head >= 0;
+                if tail_ok {
+                    for _ in 0..n_head {
+                        if rd.read_i16().is_err() || rd.read_i16().is_err() {
+                            tail_ok = false;
+                            break;
+                        }
+                    }
+                }
+                if tail_ok && rd.read_i16().is_ok() && rd.read_i16().is_ok() && rd.read_i16().is_ok() {
+                    if let Ok(nt) = rd.read_i8() {
+                        st.is_fused = nt == 1;
+                    }
+                }
+            }
             recount_potions(st, world);
             replies.push(tx::update_caption(st.gender));
         }
@@ -228,4 +245,50 @@ pub fn handle_sub_command(
         _ => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proto::codec::Writer;
+    use std::path::Path;
+
+    #[test]
+    fn login_sub0_parses_is_fused_tail() {
+        let mut w = Writer::with_capacity(64);
+        w.write_i8(0); // sub 0
+        w.write_i32(4242); // char_id
+        w.write_u8(1); // task_id
+        w.write_i8(0); // gender
+        w.write_i16(10); // head
+        w.write_utf("HeroTest");
+        w.write_i8(0); // pk
+        w.write_i8(0); // type_pk
+        w.write_raw(&1_000_000i64.to_be_bytes()); // power
+        w.write_i16(0); // eff5_hp
+        w.write_i16(0); // eff5_mp
+        w.write_i8(0); // nclass
+        w.write_u8(0); // n_sk
+        w.write_raw(&5000i64.to_be_bytes()); // xu
+        w.write_i32(0); // luong_khoa
+        w.write_i32(0); // luong
+        w.write_u8(0); // body len
+        w.write_u8(0); // bag len
+        w.write_u8(0); // box len
+        w.write_i16(1); // idHead table len = 1
+        w.write_i16(100); // idHead[0]
+        w.write_i16(200); // idAvatar[0]
+        w.write_i16(1); // charId[g][0]
+        w.write_i16(2); // charId[g][1]
+        w.write_i16(3); // charId[g][2]
+        w.write_i8(1); // isNhapThe == 1
+        let bytes = w.into_bytes();
+        let mut rd = Reader::new(&bytes);
+        let mut st = SessionState::default();
+        let world = SharedWorld::load(Path::new("."));
+        let mut replies = Vec::new();
+        handle_sub_command(&mut rd, &mut st, &world, &mut replies).unwrap();
+        assert_eq!(st.char_id, 4242);
+        assert!(st.is_fused, "expected is_fused=true from sub=0 tail");
+    }
 }

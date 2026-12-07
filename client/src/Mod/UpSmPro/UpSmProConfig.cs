@@ -15,6 +15,9 @@ namespace Mod.UpSmPro
         public const int ItemTdlt = 521;
         public const int ItemNhoTim = 211;
         public const int ItemNhoXanh = 212;
+        public const int ItemPorata1 = 454;
+        public const int ItemPorata2 = 921;
+        public const int ItemPorata3 = 1884;
 
         // 1. Bản đồ & Khu vực
         public int FarmMapId = 29;
@@ -72,6 +75,7 @@ namespace Mod.UpSmPro
         public long TargetKi;
         public long TargetSd;
         public bool DodgeBossPk = true;
+        public bool AutoFusionPorata;
 
         // 5. Nhặt đồ, Up Vàng & Hành trang
         public bool AutoPickGold = true;
@@ -82,6 +86,11 @@ namespace Mod.UpSmPro
         public HashSet<int> PickItemIds = new HashSet<int> { 77, 190, 457, 861 };
         public bool AutoStoreHouse = true;
         public bool AutoSellTrash;
+        public bool AutoDropItems;
+        public HashSet<int> DropItemIds = new HashSet<int>();
+        public bool AutoUseItems;
+        public List<int> UseItemIds = new List<int>();
+        public int UseItemIntervalSec = 600;
         public bool AutoBuyGoldBar;
         public long GoldBarThreshold = 1_900_000_000L;
 
@@ -209,6 +218,7 @@ namespace Mod.UpSmPro
             TargetKi = System.Math.Max(0, GetLong(s, "target_ki", TargetKi));
             TargetSd = System.Math.Max(0, GetLong(s, "target_sd", TargetSd));
             DodgeBossPk = GetBool(s, "dodge_boss_pk", DodgeBossPk);
+            AutoFusionPorata = GetBool(s, "auto_fusion_porata", AutoFusionPorata);
 
             AutoPickGold = GetBool(s, "auto_pick_gold", AutoPickGold);
             AutoPickGems = GetBool(s, "auto_pick_gems", AutoPickGems);
@@ -218,6 +228,11 @@ namespace Mod.UpSmPro
             ReadIntSet(s, "pick_item_ids", PickItemIds);
             AutoStoreHouse = GetBool(s, "auto_store_house", AutoStoreHouse);
             AutoSellTrash = GetBool(s, "auto_sell_trash", AutoSellTrash);
+            AutoDropItems = GetBool(s, "auto_drop_items", AutoDropItems);
+            ReadIntSet(s, "drop_item_ids", DropItemIds);
+            AutoUseItems = GetBool(s, "auto_use_items", AutoUseItems);
+            ReadIntList(s, "use_item_ids", UseItemIds);
+            UseItemIntervalSec = System.Math.Clamp(GetInt(s, "use_item_interval_sec", UseItemIntervalSec), 5, 7200);
             AutoBuyGoldBar = GetBool(s, "auto_buy_gold_bar", AutoBuyGoldBar);
             GoldBarThreshold = System.Math.Max(500_000_000L, GetLong(s, "gold_bar_threshold", GoldBarThreshold));
 

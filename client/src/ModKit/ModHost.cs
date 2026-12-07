@@ -348,6 +348,13 @@ namespace ModKit
                 try { Plugins[i].OnShopReceived(shopType); } catch { }
         }
 
+        public static bool OnItemRequest(sbyte itemAction, string info, sbyte where, sbyte index)
+        {
+            for (int i = 0; i < Plugins.Count; i++)
+                try { if (Plugins[i].OnItemRequest(itemAction, info, where, index)) return true; } catch { }
+            return false;
+        }
+
         public static void OnKyGuiPageReceived(sbyte tabIndex, int maxPage, int currPage)
         {
             for (int i = 0; i < Plugins.Count; i++)

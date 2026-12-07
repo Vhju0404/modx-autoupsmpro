@@ -386,6 +386,35 @@ func (a *App) handleHotAction(w http.ResponseWriter, r *http.Request) {
 		a.NotifyStateChanged()
 		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "privacy_mode": cfg.PrivacyMode})
 		return
+	case "reset_daily_time":
+		n := a.Manager.ResetDailyTime(req.AccountID)
+		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "reset": n})
+		return
+	case "spread_zones":
+		var ids []string
+		if rawIDs, ok := req.Params["ids"].([]interface{}); ok {
+			for _, it := range rawIDs {
+				if s, ok2 := it.(string); ok2 && strings.TrimSpace(s) != "" {
+					ids = append(ids, s)
+				}
+			}
+		}
+		startZone := 0
+		if v, ok := req.Params["start_zone"].(float64); ok {
+			startZone = int(v)
+		}
+		step := 1
+		if v, ok := req.Params["step"].(float64); ok && int(v) > 0 {
+			step = int(v)
+		}
+		resetAuto, _ := req.Params["reset_auto"].(bool)
+		n, err := a.Manager.SpreadAccountZones(ids, startZone, step, resetAuto)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "updated": n})
+		return
 	}
 
 	if req.AccountID == "" || req.AccountID == "all" {

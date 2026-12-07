@@ -26,6 +26,7 @@ type Manager struct {
 	swarm           *desktop.SwarmDaemon
 	flashPool       *proxy.FlashPool
 	capGate         *captchaGateState
+	daily           *dailyTracker
 	runtimes        map[string]*model.AccountRuntime
 	desiredRun      map[string]bool
 	desiredHeadless map[string]bool
@@ -62,6 +63,7 @@ func New(st *store.Store, emit EventEmitter) *Manager {
 		store:           st,
 		flashPool:       proxy.NewFlashPool(),
 		capGate:         newCaptchaGate(),
+		daily:           newDailyTracker(st.DataDir()),
 		runtimes:        make(map[string]*model.AccountRuntime),
 		desiredRun:      make(map[string]bool),
 		desiredHeadless: make(map[string]bool),
@@ -155,6 +157,10 @@ func (m *Manager) StartAllWithMode(headless bool) (int, error) {
 		if !a.Enabled {
 			continue
 		}
+		if m.HasReachedDailyLimit(a.ID) {
+			m.addLog("INFO", a.Username, "⏰ Bỏ qua Chạy Hết: đã đủ giới hạn giờ online hôm nay (bấm ↺ Reset giờ ngày nếu muốn chạy thêm)")
+			continue
+		}
 		if started >= cfg.MaxTabs {
 			break
 		}
@@ -202,6 +208,9 @@ func (m *Manager) startOneInternal(accountID string, headless bool, isRelog bool
 	acc, ok := m.store.GetAccountByID(accountID)
 	if !ok {
 		return fmt.Errorf("không tìm thấy tài khoản %s", accountID)
+	}
+	if m.HasReachedDailyLimit(accountID) {
+		return fmt.Errorf("%s đã đủ giới hạn giờ online hôm nay — bấm ↺ Reset giờ ngày nếu muốn chạy thêm", acc.Username)
 	}
 	m.mu.Lock()
 	if m.launching[accountID] {
@@ -255,6 +264,8 @@ func (m *Manager) startOneInternal(accountID string, headless bool, isRelog bool
 	m.mu.Unlock()
 
 	avoidZones := m.AvoidFarmZonesFor(accountID)
+	launchCfg := cfg
+	launchCfg.MaxOnlineMinutes = 0 // Go Manager quản lý đồng hồ ngày bền qua relog & bảo trì
 	if headless {
 		req := desktop.SwarmStartReq{
 			AccountID:       acc.ID,
@@ -275,7 +286,7 @@ func (m *Manager) startOneInternal(accountID string, headless bool, isRelog bool
 			GobackY:         acc.GobackY,
 			TargetPower:     acc.TargetPower,
 			TargetGold:      acc.TargetGold,
-			Settings:        cfg,
+			Settings:        launchCfg,
 		}
 		pid, err := m.swarm.StartSession(cfg.GameExePath, req)
 		if err != nil {
@@ -304,7 +315,7 @@ func (m *Manager) startOneInternal(accountID string, headless bool, isRelog bool
 		RuntimeDir:   m.store.RuntimeDir(),
 		Account:      acc,
 		Server:       sv,
-		Settings:     cfg,
+		Settings:     launchCfg,
 		ProxyStr:     prx.URI,
 		ProxyType:    prx.Type,
 		SocketPort:   m.hub.Port(),
@@ -425,6 +436,8 @@ func (m *Manager) supervisorLoop() {
 			return
 		case <-tk.C:
 			m.sampleRamAndCheckLag()
+			m.TickDailyLimits()
+			m.SweepZoneCollisions()
 		}
 	}
 }

@@ -96,6 +96,8 @@ func (s *Store) GetSettings() model.Settings {
 	cp.AttackSkillIDs = append([]int(nil), s.Settings.AttackSkillIDs...)
 	cp.CharmItemIDs = append([]int(nil), s.Settings.CharmItemIDs...)
 	cp.PickItemIDs = append([]int(nil), s.Settings.PickItemIDs...)
+	cp.DropItemIDs = append([]int(nil), s.Settings.DropItemIDs...)
+	cp.UseItemIDs = append([]int(nil), s.Settings.UseItemIDs...)
 	return cp
 }
 

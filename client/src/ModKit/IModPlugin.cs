@@ -21,6 +21,7 @@ namespace ModKit
         void OnMapLoaded(int mapId, int zoneId);
         void OnZoneListReceived();
         void OnShopReceived(sbyte shopType);
+        bool OnItemRequest(sbyte itemAction, string info, sbyte where, sbyte index);
         void OnKyGuiPageReceived(sbyte tabIndex, int maxPage, int currPage);
         bool OnTradeInviteFilter(int playerId);
         void OnTradeEvent(sbyte action, int playerId, int friendMoney);
@@ -53,6 +54,7 @@ namespace ModKit
         public virtual void OnMapLoaded(int mapId, int zoneId) { }
         public virtual void OnZoneListReceived() { }
         public virtual void OnShopReceived(sbyte shopType) { }
+        public virtual bool OnItemRequest(sbyte itemAction, string info, sbyte where, sbyte index) => false;
         public virtual void OnKyGuiPageReceived(sbyte tabIndex, int maxPage, int currPage) { }
         public virtual bool OnTradeInviteFilter(int playerId) => false;
         public virtual void OnTradeEvent(sbyte action, int playerId, int friendMoney) { }

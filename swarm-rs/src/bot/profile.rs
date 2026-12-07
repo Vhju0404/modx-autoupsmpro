@@ -5,6 +5,9 @@ pub const ITEM_GOLD_BAR: i16 = 457;
 pub const ITEM_TDLT: i16 = 521;
 pub const ITEM_NHO_TIM: i16 = 211;
 pub const ITEM_NHO_XANH: i16 = 212;
+pub const ITEM_PORATA_1: i16 = 454;
+pub const ITEM_PORATA_2: i16 = 921;
+pub const ITEM_PORATA_3: i16 = 1884;
 pub const ICON_TDLT_BUFF: i16 = 4387;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -59,6 +62,7 @@ pub struct TrainProfile {
     pub target_ki: i64,
     pub target_sd: i64,
     pub dodge_boss_pk: bool,
+    pub auto_fusion_porata: bool,
 
     pub auto_pick_gold: bool,
     pub auto_pick_gems: bool,
@@ -68,6 +72,11 @@ pub struct TrainProfile {
     pub pick_item_ids: Vec<i16>,
     pub auto_store_house: bool,
     pub auto_sell_trash: bool,
+    pub auto_drop_items: bool,
+    pub drop_item_ids: Vec<i16>,
+    pub auto_use_items: bool,
+    pub use_item_ids: Vec<i16>,
+    pub use_item_interval_sec: i32,
     pub auto_buy_gold_bar: bool,
     pub gold_bar_threshold: i64,
 
@@ -131,6 +140,7 @@ impl Default for TrainProfile {
             target_ki: 0,
             target_sd: 0,
             dodge_boss_pk: true,
+            auto_fusion_porata: false,
 
             auto_pick_gold: true,
             auto_pick_gems: true,
@@ -140,6 +150,11 @@ impl Default for TrainProfile {
             pick_item_ids: vec![77, 190, 457, 861],
             auto_store_house: true,
             auto_sell_trash: false,
+            auto_drop_items: false,
+            drop_item_ids: Vec::new(),
+            auto_use_items: false,
+            use_item_ids: Vec::new(),
+            use_item_interval_sec: 600,
             auto_buy_gold_bar: false,
             gold_bar_threshold: 1_900_000_000,
 
@@ -288,6 +303,7 @@ impl TrainProfile {
         set_i64(s, "target_ki", &mut self.target_ki);
         set_i64(s, "target_sd", &mut self.target_sd);
         set_bool(s, "dodge_boss_pk", &mut self.dodge_boss_pk);
+        set_bool(s, "auto_fusion_porata", &mut self.auto_fusion_porata);
 
         set_bool(s, "auto_pick_gold", &mut self.auto_pick_gold);
         set_bool(s, "auto_pick_gems", &mut self.auto_pick_gems);
@@ -299,6 +315,17 @@ impl TrainProfile {
         }
         set_bool(s, "auto_store_house", &mut self.auto_store_house);
         set_bool(s, "auto_sell_trash", &mut self.auto_sell_trash);
+        set_bool(s, "auto_drop_items", &mut self.auto_drop_items);
+        if let Some(arr) = s.get("drop_item_ids").and_then(|v| v.as_array()) {
+            self.drop_item_ids = arr.iter().filter_map(|v| v.as_i64()).filter(|&v| (1..=9999).contains(&v)).map(|v| v as i16).collect();
+        }
+        set_bool(s, "auto_use_items", &mut self.auto_use_items);
+        if let Some(arr) = s.get("use_item_ids").and_then(|v| v.as_array()) {
+            self.use_item_ids = arr.iter().filter_map(|v| v.as_i64()).filter(|&v| (1..=9999).contains(&v)).map(|v| v as i16).collect();
+        }
+        if let Some(v) = s.get("use_item_interval_sec").and_then(|v| v.as_i64()) {
+            self.use_item_interval_sec = v.clamp(5, 7200) as i32;
+        }
         set_bool(s, "auto_buy_gold_bar", &mut self.auto_buy_gold_bar);
         set_i64(s, "gold_bar_threshold", &mut self.gold_bar_threshold);
 

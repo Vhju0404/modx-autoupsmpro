@@ -156,7 +156,7 @@ pub fn parse_item_new(rd: &mut Reader<'_>, world: &Arc<SharedWorld>, forced_type
             let _desc = rd.read_utf()?;
             let _lvl = rd.read_i8()?;
             let str_req = rd.read_i32()?;
-            let _icon = rd.read_i16()?;
+            let icon_id = rd.read_i16()?;
             let _part = rd.read_i16()?;
             let _is_up = rd.read_bool()?;
             items.insert(
@@ -167,6 +167,7 @@ pub fn parse_item_new(rd: &mut Reader<'_>, world: &Arc<SharedWorld>, forced_type
                     gender,
                     name,
                     str_require: str_req,
+                    icon_id,
                 },
             );
         }
