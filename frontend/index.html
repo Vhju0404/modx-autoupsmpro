@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MOD X · H TEAM — Auto Up SM &amp; Vàng Pro v2.5.0</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/components.css" />
+  <link rel="stylesheet" href="css/modals.css" />
+  <link rel="stylesheet" href="css/pro_extras.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo-wrap"><span class="brand-fallback">MX</span></div>
+        <div>
+          <div class="brand-title">MOD X · H TEAM</div>
+          <div class="brand-sub">Auto Up SM &amp; Vàng Pro</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="navList">
+        <button class="nav-item active" data-tab="accounts"><span>👥</span><span>Tài Khoản</span><span class="nav-badge" id="navAccCount">0</span></button>
+        <button class="nav-item" data-tab="train"><span>⚔️</span><span>Train &amp; Combo Pro</span></button>
+        <button class="nav-item" data-tab="proxies"><span>⚡</span><span>Proxy &amp; FlashProxy</span></button>
+        <button class="nav-item" data-tab="stats"><span>📊</span><span>Thống Kê &amp; Tính Toán</span></button>
+        <button class="nav-item" data-tab="settings"><span>⚙️</span><span>Cài Đặt &amp; Captcha</span></button>
+        <button class="nav-item" data-tab="logs"><span>📜</span><span>Nhật Ký</span><span class="nav-badge" id="navLogCount">0</span></button>
+      </nav>
+
+      <div style="margin-top:auto;padding-top:10px;border-top:1px solid var(--border);font-size:11px;color:var(--text-muted)">
+        <div>Client v2.5.0 · Native + Rust IOCP</div>
+        <div id="sideFleetInfo" class="mono" style="margin-top:3px;color:var(--text-dim)">0 đang chạy · 0 MB</div>
+      </div>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <span class="status-dot" id="sseDot" title="Kết nối SSE realtime"></span>
+          <strong id="pageTitle" style="font-size:14.5px">Quản Lý Tài Khoản</strong>
+          <span class="badge" id="topPowerRate">0 SM/h</span>
+          <span class="badge badge-gold-pill" id="topGoldRate">0 V/h</span>
+          <span class="badge" id="topFlashBadge" style="display:none">⚡ FlashProxy</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <button class="btn btn-sm" id="btnQuickSize" title="Chỉnh kích thước cửa sổ & EcoMode">🖥 Cỡ &amp; Eco</button>
+          <button class="btn btn-sm" id="btnArrange" title="Xếp gọn toàn bộ tab game thành lưới">⊞ Xếp tab</button>
+          <button class="btn btn-sm" id="btnPrivacy" title="Bật/tắt chế độ ẩn tên tài khoản">🔒 Che tên</button>
+          <button class="btn btn-sm btn-primary" id="btnStartVisible">👁 Chạy Hiện</button>
+          <button class="btn btn-sm" id="btnStartHeadless" style="background:var(--purple-soft);border-color:var(--purple);color:#ddd6fe">👻 Chạy Ẩn</button>
+          <button class="btn btn-sm btn-danger" id="btnStopAll">⏹ Dừng Hết</button>
+        </div>
+      </header>
+
+      <main class="content-area">
+        <section class="tab-panel" id="tab-accounts"></section>
+        <section class="tab-panel hidden" id="tab-train"></section>
+        <section class="tab-panel hidden" id="tab-proxies"></section>
+        <section class="tab-panel hidden" id="tab-stats"></section>
+        <section class="tab-panel hidden" id="tab-settings"></section>
+        <section class="tab-panel hidden" id="tab-logs"></section>
+      </main>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="modalBackdrop">
+    <div class="modal-box" id="modalBox"></div>
+  </div>
+  <div class="toast-stack" id="toastStack"></div>
+
+  <script src="js/catalog.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/modals.js"></script>
+  <script src="js/tab_accounts.js"></script>
+  <script src="js/tab_train.js"></script>
+  <script src="js/tab_proxies.js"></script>
+  <script src="js/tab_stats.js"></script>
+  <script src="js/tab_settings.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

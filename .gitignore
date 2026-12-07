@@ -1,0 +1,12 @@
+data/
+release/
+*.exe
+*.exe~
+*.zip
+*.log
+client/dist/
+client/src/bin/
+client/src/obj/
+swarm-rs/target/
+game/NroClient250.exe
+game/nro-swarm.exe

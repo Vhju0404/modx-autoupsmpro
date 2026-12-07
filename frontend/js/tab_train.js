@@ -1,0 +1,284 @@
+// Tab 2: Train & Combo Pro (Chọn Map, TĐLT / Up Chay, 27 Skill, Goback chuẩn Mod PC, Bùa, Tiềm Năng, Nhặt đồ & Mục tiêu)
+window.TAB_TRAIN = {
+  _draftSkills: null,
+  _draftCharms: null,
+
+  render(force = false) {
+    const el = document.getElementById("tab-train");
+    if (!el || (!force && APP_STATE.dirtyTabs.train)) return;
+    const cfg = APP_STATE.snapshot.settings || {};
+    this._draftSkills = new Set(cfg.attack_skill_ids || []);
+    this._draftCharms = new Set(cfg.charm_item_ids || []);
+
+    const mapOptGroups = NRO_CATALOG.maps.map((g) =>
+      `<optgroup label="${FMT.esc(g.group)}">${g.items.map(([id, nm]) =>
+        `<option value="${id}" ${cfg.farm_map_id === id ? "selected" : ""}>[${id}] ${FMT.esc(nm)}</option>`).join("")}</optgroup>`
+    ).join("");
+
+    const liveSkills = APP_STATE.collectLiveSkills();
+    const liveHtml = liveSkills.length ? `
+      <div class="skill-planet-group">
+        <div class="skill-planet-title" style="color:var(--green-hover)">⚡ Skill thật đang có trên acc chạy (${liveSkills.length})</div>
+        <div class="skill-chip-grid">${liveSkills.map((sk) => `
+          <button type="button" class="skill-chip ${this._draftSkills.has(sk.id) ? "active" : ""}"
+            onclick="TAB_TRAIN.toggleSkill(${sk.id}, this)">#${sk.id} ${FMT.esc(sk.name)} (CD ${sk.cooldown}ms)</button>`).join("")}
+        </div>
+      </div>` : "";
+
+    const skillGroupsHtml = NRO_CATALOG.skills.map((grp) => `
+      <div class="skill-planet-group">
+        <div class="skill-planet-title">${FMT.esc(grp.planet)}</div>
+        <div class="skill-chip-grid">${grp.items.map((sk) => `
+          <button type="button" class="skill-chip ${sk.kind === "sup" ? "support" : ""} ${this._draftSkills.has(sk.id) ? "active" : ""}"
+            onclick="TAB_TRAIN.toggleSkill(${sk.id}, this)">[${sk.id}] ${FMT.esc(sk.name)}</button>`).join("")}
+        </div>
+      </div>`).join("");
+
+    const charmChips = NRO_CATALOG.charms.map((ch) => `
+      <button type="button" class="skill-chip ${this._draftCharms.has(ch.id) ? "active" : ""}"
+        onclick="TAB_TRAIN.toggleCharm(${ch.id}, this)">${FMT.esc(ch.name)}</button>`).join("");
+
+    el.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <div class="text-dim">Mọi thay đổi bấm <strong>💾 Lưu &amp; Đồng Bộ Ngay</strong> sẽ đẩy tức thì xuống toàn bộ tab game &amp; Rust IOCP đang chạy.</div>
+        <button class="btn btn-primary" onclick="TAB_TRAIN.save()">💾 Lưu &amp; Đồng Bộ Ngay</button>
+      </div>
+
+      <div class="grid-2">
+        <div class="pro-card">
+          <div class="pro-card-hdr"><span class="pro-card-title">🗺 1. Bản Đồ, Khu Vực &amp; Lọc Quái</span></div>
+          <div class="form-grid">
+            <div class="form-field"><label>Chọn Map Up (toàn bộ NRO)</label>
+              <select id="tMapSel" onchange="document.getElementById('tMapId').value=this.value;APP_STATE.dirtyTabs.train=true">${mapOptGroups}</select>
+            </div>
+            <div class="form-field"><label>Hoặc nhập ID Map tay</label><input id="tMapId" type="number" value="${cfg.farm_map_id ?? 29}" oninput="APP_STATE.dirtyTabs.train=true" /></div>
+            <div class="form-field"><label>Khu Up (-1 = tự chọn khu vắng)</label><input id="tZoneId" type="number" value="${cfg.farm_zone_id ?? -1}" /></div>
+            <div class="form-field"><label>Đổi khu khi ≥ N người</label><input id="tMaxPl" type="number" min="1" max="30" value="${cfg.max_players_zone ?? 3}" /></div>
+            <div class="form-field"><label>Lọc HP quái tối thiểu (0=tắt)</label><input id="tMinHp" type="number" value="${cfg.min_mob_hp || 0}" /></div>
+            <div class="form-field"><label>Lọc HP quái tối đa (0=tắt)</label><input id="tMaxHp" type="number" value="${cfg.max_mob_hp || 0}" /></div>
+            <div class="form-field"><label>Chỉ đánh quái tên chứa</label><input id="tMobName" value="${FMT.esc(cfg.target_mob_name || "")}" placeholder="vd: khỉ, ốc mượn hồn..." /></div>
+          </div>
+          <div class="toggle-row">
+            <label class="chk-pill"><input type="checkbox" id="tLockZone" ${cfg.lock_zone ? "checked" : ""} /> Khóa khu hiện tại</label>
+            <label class="chk-pill"><input type="checkbox" id="tAvoidCrowd" ${cfg.avoid_crowded ? "checked" : ""} /> Tránh khu đông</label>
+            <label class="chk-pill"><input type="checkbox" id="tAutoSplit" ${cfg.auto_split_zones ? "checked" : ""} /> Tự tách khu liên acc</label>
+            <label class="chk-pill"><input type="checkbox" id="tSkipSuper" ${cfg.skip_super_mob ? "checked" : ""} /> Bỏ qua Siêu Quái</label>
+            <label class="chk-pill"><input type="checkbox" id="tDodgeBoss" ${cfg.dodge_boss_pk ? "checked" : ""} /> Radar né Boss/PK</label>
+          </div>
+        </div>
+
+        <div class="pro-card">
+          <div class="pro-card-hdr"><span class="pro-card-title">⚡ 2. Train Mượt Chuẩn Mod PC (TĐLT / Up Chay)</span></div>
+          <div class="form-grid">
+            <div class="form-field"><label>Chế độ Train</label>
+              <select id="tTrainMode">
+                <option value="tdlt" ${cfg.train_mode === "tdlt" ? "selected" : ""}>🟢 Dùng TĐLT (Đứng xả toàn map max tốc)</option>
+                <option value="chay" ${cfg.train_mode === "chay" ? "selected" : ""}>🏃 Up Chay (Không TĐLT, lướt cụm quái mượt)</option>
+              </select>
+            </div>
+            <div class="form-field"><label>Nhịp gửi gói đánh</label>
+              <select id="tPaceMode">
+                <option value="safe_pc" ${cfg.attack_pace_mode === "safe_pc" ? "selected" : ""}>🛡 Chuẩn Mod PC (≥415ms, cd×1.2 — 0 miss/0 kick)</option>
+                <option value="turbo" ${cfg.attack_pace_mode === "turbo" ? "selected" : ""}>🔥 Turbo Siêu Nhanh (≥320ms, cd+10ms)</option>
+              </select>
+            </div>
+            <div class="form-field"><label>Chế độ chọn Skill</label>
+              <select id="tSkillMode">
+                <option value="punch_only" ${cfg.attack_skill_mode === "punch_only" ? "selected" : ""}>Chỉ Đấm cơ bản (0/2/4/17)</option>
+                <option value="melee_only" ${cfg.attack_skill_mode === "melee_only" ? "selected" : ""}>Đấm + Kaioken</option>
+                <option value="all" ${cfg.attack_skill_mode === "all" ? "selected" : ""}>Tất cả Skill đã học + Hỗ trợ</option>
+                <option value="slots" ${cfg.attack_skill_mode === "slots" ? "selected" : ""}>Tùy chọn Combo bên dưới (27 Skill)</option>
+              </select>
+            </div>
+            <div class="form-field"><label>Tốc độ game (1.0 .. 2.0)</label><input id="tGameSpd" type="number" step="0.1" min="1" max="2" value="${cfg.game_speed ?? 1.0}" /></div>
+            <div class="form-field"><label>Tốc độ chạy nhân vật (4..15)</label><input id="tCharSpd" type="number" min="4" max="15" value="${cfg.char_speed ?? 9}" /></div>
+          </div>
+          <div class="toggle-row">
+            <label class="chk-pill"><input type="checkbox" id="tNoAnim" ${cfg.fast_attack_no_anim ? "checked" : ""} /> Xóa hoạt ảnh skill &amp; xả gói trực tiếp</label>
+            <label class="chk-pill"><input type="checkbox" id="tTeleTdlt" ${cfg.tele_to_mob_tdlt ? "checked" : ""} /> Tele sát quái khi có TĐLT (mặc định tắt)</label>
+            <label class="chk-pill"><input type="checkbox" id="tUseTdlt" ${cfg.use_tdlt_if_have ? "checked" : ""} /> Tự bật TĐLT trong túi</label>
+            <label class="chk-pill"><input type="checkbox" id="tBuyTdlt" ${cfg.auto_buy_tdlt ? "checked" : ""} /> Tự qua Santa mua TĐLT (521)</label>
+          </div>
+        </div>
+      </div>
+
+      <div class="pro-card">
+        <div class="pro-card-hdr">
+          <span class="pro-card-title">🥋 3. Chọn Combo 27 Skill 3 Hành Tinh (Dùng khi chọn "Tùy chọn Combo")</span>
+          <span class="text-dim" style="font-size:11.5px">Màu vàng = Skill đánh · Màu xanh = Skill hỗ trợ/buff</span>
+        </div>
+        ${liveHtml}
+        ${skillGroupsHtml}
+      </div>
+
+      <div class="grid-2">
+        <div class="pro-card">
+          <div class="pro-card-hdr"><span class="pro-card-title">📍 4. Goback Chuẩn Mod PC (Chết / Hết KI / Sau Mua Đồ)</span></div>
+          <div class="toggle-row" style="margin-top:0;margin-bottom:8px">
+            <label class="chk-pill"><input type="checkbox" id="tGbOn" ${cfg.goback_enabled ? "checked" : ""} /> Bật Goback tự động</label>
+            <label class="chk-pill"><input type="checkbox" id="tGbCoords" ${cfg.goback_use_coords ? "checked" : ""} /> Quay về đúng tọa độ (X, Y)</label>
+            <label class="chk-pill"><input type="checkbox" id="tGbLowMp" ${cfg.goback_on_low_mp ? "checked" : ""} /> Hết KI về nhà ăn Đùi Gà rồi Goback</label>
+          </div>
+          <div class="form-grid">
+            <div class="form-field"><label>Map Goback (-1 = theo Map Up)</label><input id="tGbMap" type="number" value="${cfg.goback_map_id ?? -1}" /></div>
+            <div class="form-field"><label>Khu Goback (-1 = giữ khu gần nhất)</label><input id="tGbZone" type="number" value="${cfg.goback_zone_id ?? -1}" /></div>
+            <div class="form-field"><label>Tọa độ X (-1 = tự nhớ)</label><input id="tGbX" type="number" value="${cfg.goback_x ?? -1}" /></div>
+            <div class="form-field"><label>Tọa độ Y (-1 = tự nhớ)</label><input id="tGbY" type="number" value="${cfg.goback_y ?? -1}" /></div>
+            <div class="form-field"><label>Về nhà khi MP ≤ (tuyệt đối)</label><input id="tGbMpAbs" type="number" value="${cfg.goback_mp_abs ?? 10}" /></div>
+            <div class="form-field"><label>Hoặc khi %MP ≤ (%)</label><input id="tGbMpPct" type="number" value="${cfg.goback_mp_pct ?? 5}" /></div>
+          </div>
+        </div>
+
+        <div class="pro-card">
+          <div class="pro-card-hdr"><span class="pro-card-title">🫘 5. Sinh Tồn, Bùa Bà Hạt Mít &amp; Cộng Tiềm Năng</span></div>
+          <div class="form-grid">
+            <div class="form-field"><label>Ăn đậu khi HP ≤ %</label><input id="tBeanHp" type="number" value="${cfg.eat_bean_hp_pct ?? 25}" /></div>
+            <div class="form-field"><label>Ăn đậu khi KI ≤ %</label><input id="tBeanMp" type="number" value="${cfg.eat_bean_mp_pct ?? 20}" /></div>
+            <div class="form-field"><label>Ăn Nho khi Thể lực ≤ %</label><input id="tGrapePct" type="number" value="${cfg.eat_grape_stamina_pct ?? 20}" /></div>
+            <div class="form-field"><label>Ưu tiên loại Nho</label>
+              <select id="tGrapePref">
+                <option value="auto" ${cfg.grape_preference === "auto" ? "selected" : ""}>Tự động (Xanh -> Tím)</option>
+                <option value="green" ${cfg.grape_preference === "green" ? "selected" : ""}>Nho Xanh (212)</option>
+                <option value="purple" ${cfg.grape_preference === "purple" ? "selected" : ""}>Nho Tím (211)</option>
+              </select>
+            </div>
+            <div class="form-field"><label>Gói Bùa Bà Hạt Mít</label>
+              <select id="tCharmDur">
+                <option value="1h" ${cfg.charm_duration === "1h" ? "selected" : ""}>Bùa 1 Giờ</option>
+                <option value="8h" ${cfg.charm_duration === "8h" ? "selected" : ""}>Bùa 8 Giờ</option>
+                <option value="1m" ${cfg.charm_duration === "1m" ? "selected" : ""}>Bùa 1 Tháng</option>
+              </select>
+            </div>
+            <div class="form-field"><label>Chế độ cộng Tiềm Năng</label>
+              <select id="tPotMode">
+                <option value="balanced" ${cfg.potential_mode === "balanced" ? "selected" : ""}>Cân bằng (HP/KI/SĐ)</option>
+                <option value="sd_first" ${cfg.potential_mode === "sd_first" ? "selected" : ""}>Ưu tiên Sức Đánh</option>
+                <option value="hp_ki_first" ${cfg.potential_mode === "hp_ki_first" ? "selected" : ""}>Ưu tiên HP &amp; KI</option>
+                <option value="custom" ${cfg.potential_mode === "custom" ? "selected" : ""}>Theo mốc chỉ số tùy chọn</option>
+              </select>
+            </div>
+          </div>
+          <div class="toggle-row">
+            <label class="chk-pill"><input type="checkbox" id="tAutoGrape" ${cfg.auto_eat_grape ? "checked" : ""} /> Tự ăn Nho</label>
+            <label class="chk-pill"><input type="checkbox" id="tHarvestPea" ${cfg.auto_harvest_pea ? "checked" : ""} /> Thu hoạch cây đậu</label>
+            <label class="chk-pill"><input type="checkbox" id="tClanBean" ${cfg.auto_ask_clan_bean ? "checked" : ""} /> Xin đậu bang</label>
+            <label class="chk-pill"><input type="checkbox" id="tAutoCharm" ${cfg.auto_buy_charm ? "checked" : ""} /> Tự mua Bùa BHM</label>
+            <label class="chk-pill"><input type="checkbox" id="tAutoPot" ${cfg.auto_up_potential ? "checked" : ""} /> Tự cộng Tiềm Năng</label>
+          </div>
+          <div style="margin-top:8px"><div class="skill-chip-grid">${charmChips}</div></div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="pro-card">
+          <div class="pro-card-hdr"><span class="pro-card-title">💰 6. Up Vàng, Nhặt Đồ, SKH &amp; Hành Trang</span></div>
+          <div class="toggle-row" style="margin-top:0;margin-bottom:8px">
+            <label class="chk-pill"><input type="checkbox" id="tPickGold" ${cfg.auto_pick_gold ? "checked" : ""} /> Hút Vàng</label>
+            <label class="chk-pill"><input type="checkbox" id="tPickGems" ${cfg.auto_pick_gems ? "checked" : ""} /> Hút Ngọc</label>
+            <label class="chk-pill"><input type="checkbox" id="tKeepSkh" ${cfg.keep_all_skh ? "checked" : ""} /> Giữ mọi đồ SKH</label>
+            <label class="chk-pill"><input type="checkbox" id="tPickAll" ${cfg.pick_all ? "checked" : ""} /> Nhặt tất cả</label>
+            <label class="chk-pill"><input type="checkbox" id="tStoreBox" ${cfg.auto_store_house ? "checked" : ""} /> Tự cất SKH/Sao vào Rương</label>
+            <label class="chk-pill"><input type="checkbox" id="tSellTrash" ${cfg.auto_sell_trash ? "checked" : ""} /> Tự bán rác trắng</label>
+            <label class="chk-pill"><input type="checkbox" id="tBuyBar" ${cfg.auto_buy_gold_bar ? "checked" : ""} /> Tự mua Thỏi Vàng (457)</label>
+          </div>
+          <div class="form-grid">
+            <div class="form-field"><label>Giữ trang bị ≥ N sao pha lê</label><input id="tMinStar" type="number" min="1" max="8" value="${cfg.min_keep_stars ?? 3}" /></div>
+            <div class="form-field"><label>Ngưỡng vàng đi mua Thỏi Vàng</label><input id="tBarThr" type="number" value="${cfg.gold_bar_threshold ?? 1900000000}" /></div>
+            <div class="form-field"><label>ID vật phẩm nhặt thêm (phẩy)</label><input id="tPickIds" value="${(cfg.pick_item_ids || []).join(",")}" /></div>
+          </div>
+        </div>
+
+        <div class="pro-card">
+          <div class="pro-card-hdr"><span class="pro-card-title">🏁 7. Mục Tiêu Dừng &amp; Báo Telegram</span></div>
+          <div class="form-grid">
+            <div class="form-field"><label>Dừng khi đạt SM (0 = treo mãi)</label><input id="tTPow" type="number" value="${cfg.target_power || 0}" /></div>
+            <div class="form-field"><label>Dừng khi đạt Vàng (0 = treo mãi)</label><input id="tTGold" type="number" value="${cfg.target_gold || 0}" /></div>
+            <div class="form-field"><label>Giới hạn thời gian treo (phút)</label><input id="tMaxMin" type="number" value="${cfg.max_online_minutes || 0}" /></div>
+          </div>
+          <div class="toggle-row">
+            <label class="chk-pill"><input type="checkbox" id="tStopTarget" ${cfg.stop_on_target ? "checked" : ""} /> Tự dừng acc &amp; báo Telegram khi chạm mục tiêu</label>
+          </div>
+        </div>
+      </div>`;
+  },
+
+  toggleSkill(id, btn) {
+    APP_STATE.dirtyTabs.train = true;
+    if (this._draftSkills.has(id)) { this._draftSkills.delete(id); btn.classList.remove("active"); }
+    else { this._draftSkills.add(id); btn.classList.add("active"); }
+  },
+  toggleCharm(id, btn) {
+    APP_STATE.dirtyTabs.train = true;
+    if (this._draftCharms.has(id)) { this._draftCharms.delete(id); btn.classList.remove("active"); }
+    else { this._draftCharms.add(id); btn.classList.add("active"); }
+  },
+
+  async save() {
+    const pickIds = (document.getElementById("tPickIds").value || "")
+      .split(/[,\s;]+/).map((x) => parseInt(x, 10)).filter((n) => Number.isFinite(n) && n > 0);
+    const ok = await APP_STATE.saveSettingsPatch({
+      farm_map_id: parseInt(document.getElementById("tMapId").value, 10) || 29,
+      farm_zone_id: parseInt(document.getElementById("tZoneId").value, 10),
+      max_players_zone: parseInt(document.getElementById("tMaxPl").value, 10) || 3,
+      min_mob_hp: parseInt(document.getElementById("tMinHp").value, 10) || 0,
+      max_mob_hp: parseInt(document.getElementById("tMaxHp").value, 10) || 0,
+      target_mob_name: document.getElementById("tMobName").value.trim(),
+      lock_zone: document.getElementById("tLockZone").checked,
+      avoid_crowded: document.getElementById("tAvoidCrowd").checked,
+      auto_split_zones: document.getElementById("tAutoSplit").checked,
+      skip_super_mob: document.getElementById("tSkipSuper").checked,
+      dodge_boss_pk: document.getElementById("tDodgeBoss").checked,
+
+      train_mode: document.getElementById("tTrainMode").value,
+      attack_pace_mode: document.getElementById("tPaceMode").value,
+      attack_skill_mode: document.getElementById("tSkillMode").value,
+      attack_skill_ids: Array.from(this._draftSkills || []),
+      game_speed: parseFloat(document.getElementById("tGameSpd").value) || 1.0,
+      char_speed: parseInt(document.getElementById("tCharSpd").value, 10) || 9,
+      fast_attack_no_anim: document.getElementById("tNoAnim").checked,
+      tele_to_mob_tdlt: document.getElementById("tTeleTdlt").checked,
+      use_tdlt_if_have: document.getElementById("tUseTdlt").checked,
+      auto_buy_tdlt: document.getElementById("tBuyTdlt").checked,
+
+      goback_enabled: document.getElementById("tGbOn").checked,
+      goback_use_coords: document.getElementById("tGbCoords").checked,
+      goback_on_low_mp: document.getElementById("tGbLowMp").checked,
+      goback_map_id: parseInt(document.getElementById("tGbMap").value, 10),
+      goback_zone_id: parseInt(document.getElementById("tGbZone").value, 10),
+      goback_x: parseInt(document.getElementById("tGbX").value, 10),
+      goback_y: parseInt(document.getElementById("tGbY").value, 10),
+      goback_mp_abs: parseInt(document.getElementById("tGbMpAbs").value, 10) || 0,
+      goback_mp_pct: parseInt(document.getElementById("tGbMpPct").value, 10) || 0,
+
+      eat_bean_hp_pct: parseInt(document.getElementById("tBeanHp").value, 10) || 0,
+      eat_bean_mp_pct: parseInt(document.getElementById("tBeanMp").value, 10) || 0,
+      eat_grape_stamina_pct: parseInt(document.getElementById("tGrapePct").value, 10) || 20,
+      grape_preference: document.getElementById("tGrapePref").value,
+      charm_duration: document.getElementById("tCharmDur").value,
+      charm_item_ids: Array.from(this._draftCharms || []),
+      potential_mode: document.getElementById("tPotMode").value,
+      auto_eat_grape: document.getElementById("tAutoGrape").checked,
+      auto_harvest_pea: document.getElementById("tHarvestPea").checked,
+      auto_ask_clan_bean: document.getElementById("tClanBean").checked,
+      auto_buy_charm: document.getElementById("tAutoCharm").checked,
+      auto_up_potential: document.getElementById("tAutoPot").checked,
+
+      auto_pick_gold: document.getElementById("tPickGold").checked,
+      auto_pick_gems: document.getElementById("tPickGems").checked,
+      keep_all_skh: document.getElementById("tKeepSkh").checked,
+      pick_all: document.getElementById("tPickAll").checked,
+      auto_store_house: document.getElementById("tStoreBox").checked,
+      auto_sell_trash: document.getElementById("tSellTrash").checked,
+      auto_buy_gold_bar: document.getElementById("tBuyBar").checked,
+      min_keep_stars: parseInt(document.getElementById("tMinStar").value, 10) || 3,
+      gold_bar_threshold: parseInt(document.getElementById("tBarThr").value, 10) || 1900000000,
+      pick_item_ids: pickIds,
+
+      target_power: parseInt(document.getElementById("tTPow").value, 10) || 0,
+      target_gold: parseInt(document.getElementById("tTGold").value, 10) || 0,
+      max_online_minutes: parseInt(document.getElementById("tMaxMin").value, 10) || 0,
+      stop_on_target: document.getElementById("tStopTarget").checked
+    });
+    if (ok) { APP_STATE.dirtyTabs.train = false; this.render(true); }
+  }
+};

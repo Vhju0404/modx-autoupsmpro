@@ -1,0 +1,169 @@
+// Tab 1: Quản lý danh sách Tài khoản, KPI dàn acc & nút điều khiển live
+window.TAB_ACCOUNTS = {
+  render() {
+    const el = document.getElementById("tab-accounts");
+    if (!el) return;
+    const { accounts = [], summary = {}, settings = {} } = APP_STATE.snapshot;
+
+    const kpiHtml = `
+      <div class="kpi-strip">
+        <div class="kpi-card">
+          <div class="kpi-label">Đang Chạy</div>
+          <div class="kpi-value text-green">${summary.running_count || 0} / ${summary.total_accounts || 0}</div>
+          <div class="kpi-sub">👁 ${summary.visible_count || 0} hiện · 👻 ${summary.headless_count || 0} ẩn</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Tổng Tốc Độ SM/h</div>
+          <div class="kpi-value text-gold">${FMT.num(summary.total_power_per_hour)}/h</div>
+          <div class="kpi-sub">Đã lên: +${FMT.num(summary.total_gained_power)} SM</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Tổng Tốc Độ Vàng/h</div>
+          <div class="kpi-value text-sky">${FMT.num(summary.total_gold_per_hour)}/h</div>
+          <div class="kpi-sub">Đã kiếm: +${FMT.num(summary.total_gained_gold)} vàng</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Đồ Hiếm &amp; Boss Radar</div>
+          <div class="kpi-value">${summary.total_loot_skh || 0} SKH · ${summary.total_loot_star || 0} ★</div>
+          <div class="kpi-sub">Boss né: ${summary.active_boss_zones || 0} khu · RAM ${summary.total_ram_mb || 0} MB</div>
+        </div>
+      </div>`;
+
+    const toolbar = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn btn-sm btn-primary" onclick="MODALS.openAccountModal()">+ Thêm Acc</button>
+          <button class="btn btn-sm" onclick="MODALS.openImportModal()">📥 Nhập Nhiều</button>
+          <button class="btn btn-sm" onclick="TAB_ACCOUNTS.startSelected(false)">👁 Chạy Chọn</button>
+          <button class="btn btn-sm" onclick="TAB_ACCOUNTS.startSelected(true)">👻 Ẩn Chọn</button>
+          <button class="btn btn-sm" onclick="TAB_ACCOUNTS.stopSelected()">⏹ Dừng Chọn</button>
+          <button class="btn btn-sm btn-danger" onclick="TAB_ACCOUNTS.deleteSelected()">🗑 Xóa Chọn</button>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn btn-sm" onclick="API.hotAction('all','reset_stats').then(()=>FMT.toast('Đã reset đồng hồ đo toàn dàn!','success'))">↺ Reset Đo Hết</button>
+          <button class="btn btn-sm" onclick="API.rotateFlashAll().then(r=>FMT.toast('Đã xoay IP FlashProxy cho '+r.rotated+' acc','success')).catch(e=>FMT.toast(e.message,'error'))">🔄 Xoay Flash Hết</button>
+        </div>
+      </div>`;
+
+    const allChecked = accounts.length > 0 && accounts.every((r) => APP_STATE.selectedIds.has(r.account.id));
+    const rowsHtml = accounts.map((row) => {
+      const a = row.account;
+      const rt = row.runtime || {};
+      const st = rt.stats || {};
+      const running = rt.status === "running" || rt.status === "starting";
+      const checked = APP_STATE.selectedIds.has(a.id) ? "checked" : "";
+      const mapLbl = rt.map_id >= 0
+        ? `M${rt.map_id} K${rt.zone_id} (${FMT.esc(rt.map_name || NRO_CATALOG.mapNameById(rt.map_id))})`
+        : `Mục tiêu M${a.farm_map_id >= 0 ? a.farm_map_id : settings.farm_map_id}`;
+      const statusCls = running ? (rt.paused ? "badge-warn" : "badge-live") : (rt.status === "error" ? "badge-die" : "");
+      const modeIcon = running ? (rt.running_mode === "headless" ? "👻" : "👁") : "•";
+      const proxyText = rt.active_proxy || (a.proxy_mode === "flash" ? "⚡ Flash" : (a.proxy ? "Static" : "Mạng nhà"));
+      const gbInfo = a.goback_map_id >= 0 ? `M${a.goback_map_id} K${a.goback_zone_id}` : "Auto";
+
+      return `
+        <tr>
+          <td><input type="checkbox" ${checked} onchange="TAB_ACCOUNTS.toggleSelect('${a.id}', this.checked)" /></td>
+          <td>
+            <div style="font-weight:600">${modeIcon} ${FMT.esc(row.display_label)}</div>
+            <div class="text-muted" style="font-size:11px">${FMT.esc(row.server_name)} · ${FMT.esc(rt.char_name || a.note || "—")}</div>
+          </td>
+          <td>
+            <div class="mono text-gold"><strong>${FMT.num(rt.power)}</strong> <span class="text-green">(+${FMT.num(st.gained_power)})</span></div>
+            <div class="mono" style="font-size:11px;color:var(--text-dim)">${FMT.num(st.power_per_hour)}/h · ETA ${FMT.dur(st.eta_power_sec)}</div>
+          </td>
+          <td>
+            <div class="mono text-sky"><strong>${FMT.num(rt.gold)}</strong> ${rt.gold_bars ? `· ${rt.gold_bars} TV` : ""}</div>
+            <div class="mono" style="font-size:11px;color:var(--text-dim)">${FMT.num(st.gold_per_hour)} v/h · ${rt.tdlt_active ? "🟢 TĐLT" : "⚪ Chay"}</div>
+          </td>
+          <td>
+            <div style="font-size:11.5px">${mapLbl}</div>
+            <div class="text-muted mono" style="font-size:10.5px">Goback: ${gbInfo} · ${rt.ram_mb || 0}MB</div>
+          </td>
+          <td>
+            <span class="badge ${statusCls}">${FMT.esc(rt.status_text || rt.status || "stopped")}</span>
+            ${rt.last_error ? `<div class="text-red" style="font-size:10.5px">${FMT.esc(rt.last_error)}</div>` : ""}
+          </td>
+          <td>
+            <div class="mono" style="font-size:11px">${FMT.esc(proxyText)}</div>
+          </td>
+          <td>
+            <div class="action-mini-group">
+              ${!running
+                ? `<button class="btn-xs ok" title="Chạy hiện (.NET)" onclick="TAB_ACCOUNTS.startOne('${a.id}',false)">👁</button>
+                   <button class="btn-xs ok" title="Chạy ẩn (Rust IOCP)" onclick="TAB_ACCOUNTS.startOne('${a.id}',true)">👻</button>`
+                : `<button class="btn-xs" title="${rt.running_mode === "headless" ? "Chuyển sang Hiện (Soi)" : "Chuyển sang Ẩn (Rust)"}" onclick="TAB_ACCOUNTS.switchMode('${a.id}',${rt.running_mode !== "headless"})">${rt.running_mode === "headless" ? "👁" : "👻"}</button>
+                   <button class="btn-xs" title="Lấy tọa độ Goback hiện tại" onclick="API.hotAction('${a.id}','capture_goback').then(()=>FMT.toast('Đã lấy vị trí Goback!','success')).catch(e=>FMT.toast(e.message,'error'))">📍</button>
+                   <button class="btn-xs" title="Reset đồng hồ đo" onclick="API.hotAction('${a.id}','reset_stats').then(()=>FMT.toast('Đã reset thống kê','success'))">↺</button>
+                   <button class="btn-xs" title="${rt.paused ? "Tiếp tục" : "Tạm dừng"}" onclick="API.hotAction('${a.id}','${rt.paused ? "resume" : "pause"}')">${rt.paused ? "▶" : "⏸"}</button>
+                   <button class="btn-xs danger" title="Dừng" onclick="API.stopAccounts({ids:['${a.id}']})">⏹</button>`}
+              <button class="btn-xs" title="Xoay IP FlashProxy mới (0s cooldown)" onclick="API.rotateFlashAccount('${a.id}').then(r=>FMT.toast('IP mới: '+r.proxy,'success')).catch(e=>FMT.toast(e.message,'error'))">🔄</button>
+              <button class="btn-xs" title="Sửa tài khoản" onclick="TAB_ACCOUNTS.editOne('${a.id}')">✎</button>
+            </div>
+          </td>
+        </tr>`;
+    }).join("");
+
+    el.innerHTML = `
+      ${kpiHtml}
+      ${toolbar}
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th style="width:28px"><input type="checkbox" ${allChecked ? "checked" : ""} onchange="TAB_ACCOUNTS.toggleAll(this.checked)" /></th>
+              <th>Tài Khoản / SV</th>
+              <th>Sức Mạnh &amp; SM/h</th>
+              <th>Vàng &amp; TĐLT</th>
+              <th>Bản Đồ / Goback</th>
+              <th>Trạng Thái</th>
+              <th>Proxy / Flash</th>
+              <th>Thao Tác</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml || `<tr><td colspan="8" style="text-align:center;padding:28px;color:var(--text-muted)">Chưa có tài khoản nào. Bấm <strong>+ Thêm Acc</strong> hoặc <strong>📥 Nhập Nhiều</strong> để bắt đầu.</td></tr>`}
+          </tbody>
+        </table>
+      </div>`;
+  },
+
+  toggleSelect(id, on) {
+    if (on) APP_STATE.selectedIds.add(id);
+    else APP_STATE.selectedIds.delete(id);
+  },
+  toggleAll(on) {
+    APP_STATE.selectedIds.clear();
+    if (on) (APP_STATE.snapshot.accounts || []).forEach((r) => APP_STATE.selectedIds.add(r.account.id));
+    this.render();
+  },
+  editOne(id) {
+    const row = (APP_STATE.snapshot.accounts || []).find((r) => r.account.id === id);
+    if (row) MODALS.openAccountModal(row.account);
+  },
+  async startOne(id, headless) {
+    try { await API.startAccounts({ ids: [id], headless }); }
+    catch (e) { FMT.toast(e.message, "error"); }
+  },
+  async switchMode(id, toHeadless) {
+    try { await API.switchMode(id, toHeadless); FMT.toast(toHeadless ? "Đã chuyển sang chạy ẩn Rust" : "Đã mở tab hiện .NET", "info"); }
+    catch (e) { FMT.toast(e.message, "error"); }
+  },
+  async startSelected(headless) {
+    const ids = Array.from(APP_STATE.selectedIds);
+    if (!ids.length) return FMT.toast("Hãy tick chọn ít nhất 1 tài khoản", "warn");
+    try { await API.startAccounts({ ids, headless }); }
+    catch (e) { FMT.toast(e.message, "error"); }
+  },
+  async stopSelected() {
+    const ids = Array.from(APP_STATE.selectedIds);
+    if (!ids.length) return FMT.toast("Hãy tick chọn tài khoản cần dừng", "warn");
+    await API.stopAccounts({ ids });
+  },
+  async deleteSelected() {
+    const ids = Array.from(APP_STATE.selectedIds);
+    if (!ids.length) return FMT.toast("Hãy tick chọn tài khoản cần xóa", "warn");
+    if (!confirm(`Xóa ${ids.length} tài khoản đã chọn?`)) return;
+    await API.deleteAccounts(ids);
+    APP_STATE.selectedIds.clear();
+  }
+};
