@@ -124,6 +124,9 @@ func NormalizeSettings(cfg model.Settings) model.Settings {
 		cfg.MobKindFilter = def.MobKindFilter
 	}
 	cfg.TargetMobName = strings.TrimSpace(cfg.TargetMobName)
+	if cfg.KsSkipHpPct < 0 || cfg.KsSkipHpPct > 99 {
+		cfg.KsSkipHpPct = 0
+	}
 
 	switch strings.ToLower(strings.TrimSpace(cfg.TrainMode)) {
 	case "tdlt", "chay":

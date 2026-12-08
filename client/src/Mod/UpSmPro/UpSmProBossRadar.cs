@@ -47,6 +47,29 @@ namespace Mod.UpSmPro
             return true;
         }
 
+        /// <summary>Các NPC sự kiện có cTypePk == 5 nhưng không gây sát thương (Ăn trộm, Xinbato, Ở dơ, Trọng tài, event NPC HP nhỏ).</summary>
+        public static bool IsBenignTypePk5(string rawName, long maxHp = 0)
+        {
+            if (maxHp > 0 && maxHp <= 5_000L) return true;
+            if (string.IsNullOrWhiteSpace(rawName)) return false;
+            string compact = ModKit.ModConfig.Fold(rawName).Replace(" ", "");
+            if (compact.Contains("antrom", StringComparison.Ordinal)
+                || compact.Contains("xinbato", StringComparison.Ordinal)
+                || compact.Contains("trongtai", StringComparison.Ordinal)
+                || compact.Contains("onggianoel", StringComparison.Ordinal)
+                || compact.Contains("lancon", StringComparison.Ordinal)
+                || compact.Contains("thongoc", StringComparison.Ordinal)
+                || compact.Contains("nguoituyet", StringComparison.Ordinal))
+                return true;
+            if (MatchesExactOrNumbered(compact, "odo") || MatchesExactOrNumbered(compact, "bima"))
+                return true;
+            return false;
+        }
+
+        private static bool MatchesExactOrNumbered(string compact, string prefix)
+            => compact.StartsWith(prefix, StringComparison.Ordinal)
+                && (compact.Length == prefix.Length || char.IsDigit(compact[prefix.Length]));
+
         public bool DetectHostileInCurrentMap(out string hostileName)
         {
             hostileName = "";
@@ -60,8 +83,8 @@ namespace Mod.UpSmPro
                 bool looksPet = nm.StartsWith("$", StringComparison.Ordinal) || nm.StartsWith("#", StringComparison.Ordinal)
                     || (me != null && other.charID == -me.charID);
                 if (looksPet) continue;
-                // Boss: cTypePk == 5; Người bật PK cờ đỏ / cừu sát: cTypePk == 3
-                bool isBoss = other.cTypePk == 5 && other.cHP > 0;
+                // Boss: cTypePk == 5 (trừ NPC không gây sát thương như Ăn trộm / Xinbato / Ở dơ); Người bật PK: cTypePk == 3
+                bool isBoss = other.cTypePk == 5 && other.cHP > 0 && !IsBenignTypePk5(nm, other.cHPFull);
                 bool isPk = other.cTypePk == 3 && other.cHP > 0;
                 if (isBoss || isPk)
                 {

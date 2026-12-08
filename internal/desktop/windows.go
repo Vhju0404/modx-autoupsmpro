@@ -69,7 +69,7 @@ type processMemoryCounters struct {
 	PeakPagefileUsage          uintptr
 }
 
-// LaunchSpec tham số đầy đủ để khởi chạy 1 tab game Auto Up CSKB (.NET 10 Win32).
+// LaunchSpec tham số đầy đủ để khởi chạy 1 tab game Auto Up SM & Vàng Pro (.NET 10 Win32).
 type LaunchSpec struct {
 	GameExePath      string
 	RuntimeDir       string

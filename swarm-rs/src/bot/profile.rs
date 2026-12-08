@@ -23,6 +23,7 @@ pub struct TrainProfile {
     pub min_mob_hp: i64,
     pub max_mob_hp: i64,
     pub target_mob_name: String,
+    pub ks_skip_hp_pct: i32,
     pub avoid_farm_zones: Vec<i8>,
 
     pub train_mode: String,        // "tdlt" | "chay"
@@ -101,6 +102,7 @@ impl Default for TrainProfile {
             min_mob_hp: 0,
             max_mob_hp: 0,
             target_mob_name: String::new(),
+            ks_skip_hp_pct: 0,
             avoid_farm_zones: Vec::new(),
 
             train_mode: "tdlt".into(),
@@ -259,6 +261,9 @@ impl TrainProfile {
         set_i64(s, "min_mob_hp", &mut self.min_mob_hp);
         set_i64(s, "max_mob_hp", &mut self.max_mob_hp);
         set_str(s, "target_mob_name", &mut self.target_mob_name);
+        if let Some(v) = s.get("ks_skip_hp_pct").and_then(|v| v.as_i64()) {
+            self.ks_skip_hp_pct = v.clamp(0, 99) as i32;
+        }
 
         set_str_low(s, "train_mode", &mut self.train_mode);
         set_bool(s, "tele_to_mob_tdlt", &mut self.tele_to_mob_tdlt);

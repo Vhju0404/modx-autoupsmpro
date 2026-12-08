@@ -4,12 +4,13 @@ use crate::proto::codec::Packet;
 use crate::proto::tx;
 use crate::state::SessionState;
 use crate::text::fold_vi;
-use crate::world::graph::MapGraph;
+use crate::world::graph::{route_cost, MapGraph};
 use crate::world::shared::SharedWorld;
 
+pub const CAPSULE_JUMP_COST: i32 = 15;
 const REPLY_TIMEOUT_MS: i64 = 2000;
-const SUCCESS_COOLDOWN_MS: i64 = 16_000;
-const RETRY_COOLDOWN_MS: i64 = 8000;
+const SUCCESS_COOLDOWN_MS: i64 = 14_000;
+const RETRY_COOLDOWN_MS: i64 = 6000;
 
 pub enum CapsuleStep {
     None,
@@ -27,6 +28,10 @@ pub struct CapsuleNav {
 }
 
 impl CapsuleNav {
+    pub fn is_waiting(&self) -> bool {
+        self.waiting
+    }
+
     pub fn reset(&mut self) {
         self.waiting = false;
         self.requested_at_ms = 0;
@@ -45,6 +50,7 @@ impl CapsuleNav {
         st: &mut SessionState,
         goal: u16,
         walk_steps: usize,
+        walk_cost: i32,
         graph: &MapGraph,
         world: &SharedWorld,
         penalties: &HashMap<(u16, u16), i64>,
@@ -64,7 +70,7 @@ impl CapsuleNav {
                     .read()
                     .map(|m| m.map_names.clone())
                     .unwrap_or_default();
-                if let Some((best_idx, _land)) = select_best_capsule_index(
+                if let Some((best_idx, _land)) = select_best_capsule_index_with_cost(
                     &entries,
                     &map_names,
                     st.gender,
@@ -72,6 +78,7 @@ impl CapsuleNav {
                     st.map_id,
                     goal,
                     walk_steps,
+                    walk_cost,
                     graph,
                     penalties,
                     now_ms,
@@ -94,7 +101,8 @@ impl CapsuleNav {
             return CapsuleStep::Waiting;
         }
 
-        if walk_steps > 0 && walk_steps < 3 {
+        let expensive_walk = walk_cost >= 30;
+        if walk_steps > 0 && walk_steps < 3 && !expensive_walk {
             return CapsuleStep::None;
         }
         if self.tried_from == Some(st.map_id) && self.tried_goal == Some(goal) {
@@ -172,12 +180,16 @@ fn score_planet_region(map_id: u16, fp: &str) -> i32 {
     if fp.is_empty() {
         return 0;
     }
-    let is_td = matches!(map_id, 0..=6 | 21 | 24 | 27..=30 | 42 | 45..=47);
-    let is_nm = matches!(map_id, 7..=13 | 22 | 25 | 31..=34 | 43);
-    let is_xd = matches!(map_id, 14..=20 | 23 | 26 | 35..=38 | 44 | 52);
-    let is_nappa = (63..=83).contains(&map_id);
+    let is_td = matches!(map_id, 0..=6 | 21 | 24 | 27..=30 | 39 | 42 | 45..=48 | 50 | 111 | 122..=124);
+    let is_nm = matches!(map_id, 7..=13 | 22 | 25 | 31..=34 | 40 | 43);
+    let is_xd = matches!(map_id, 14..=20 | 23 | 26 | 35..=38 | 41 | 44 | 52 | 113 | 126 | 127 | 129 | 181);
+    let is_nappa = matches!(map_id, 63..=83 | 131..=133);
     let is_future = (92..=103).contains(&map_id);
     let is_cold = (105..=110).contains(&map_id);
+    let is_mall = matches!(map_id, 84 | 104);
+    let is_potau = matches!(map_id, 139 | 140);
+    let is_bill = matches!(map_id, 154 | 155 | 166);
+    let is_clan = matches!(map_id, 153 | 156..=159 | 165);
 
     if (fp.contains("traidat") || fp.contains("earth")) && is_td {
         return 100;
@@ -188,13 +200,25 @@ fn score_planet_region(map_id: u16, fp: &str) -> i32 {
     if (fp.contains("xayda") || fp.contains("saiyan")) && is_xd {
         return 100;
     }
-    if (fp.contains("nappa") || fp.contains("fide")) && is_nappa {
+    if (fp.contains("nappa") || fp.contains("fide") || fp.contains("yardart")) && is_nappa {
         return 100;
     }
     if fp.contains("tuonglai") && is_future {
         return 100;
     }
     if fp.contains("cold") && is_cold {
+        return 100;
+    }
+    if fp.contains("sieuthi") && is_mall {
+        return 100;
+    }
+    if fp.contains("potaufeu") && is_potau {
+        return 100;
+    }
+    if (fp.contains("bill") || fp.contains("nguctu") || fp.contains("beerus")) && is_bill {
+        return 100;
+    }
+    if (fp.contains("bang") || fp.contains("clan")) && is_clan {
         return 100;
     }
     0
@@ -212,16 +236,57 @@ pub fn select_best_capsule_index(
     penalties: &HashMap<(u16, u16), i64>,
     now_ms: i64,
 ) -> Option<(usize, u16)> {
-    let mut best: Option<(usize, u16)> = None;
-    let mut best_total = if walk_steps > 0 { walk_steps } else { usize::MAX };
+    select_best_capsule_index_with_cost(
+        entries,
+        tile_map_names,
+        gender,
+        task_id,
+        cur_map,
+        goal_map,
+        walk_steps,
+        -1,
+        graph,
+        penalties,
+        now_ms,
+    )
+}
 
+pub fn select_best_capsule_index_with_cost(
+    entries: &[(String, String)],
+    tile_map_names: &[String],
+    gender: i8,
+    task_id: i16,
+    cur_map: u16,
+    goal_map: u16,
+    walk_steps: usize,
+    walk_cost: i32,
+    graph: &MapGraph,
+    penalties: &HashMap<(u16, u16), i64>,
+    now_ms: i64,
+) -> Option<(usize, u16)> {
+    let mut best: Option<(usize, u16)> = None;
+    let mut best_cost = if walk_cost > 0 {
+        walk_cost
+    } else if walk_steps > 0 {
+        (walk_steps as i32) * 10
+    } else {
+        i32::MAX
+    };
+
+    let cur_in_future = (92..=103).contains(&cur_map);
     let goal_in_cold = (105..=110).contains(&goal_map);
     let goal_in_future = (92..=103).contains(&goal_map);
+    let goal_in_nrd = (85..=91).contains(&goal_map);
+    let goal_in_clan = matches!(goal_map, 153 | 156..=159 | 165);
+    let goal_in_nhs = (122..=124).contains(&goal_map);
     for (idx, (m_name, p_name)) in entries.iter().enumerate() {
         let Some(land) = resolve_capsule_map_id(m_name, p_name, tile_map_names, gender) else {
             continue;
         };
         if land == cur_map {
+            continue;
+        }
+        if cur_in_future && goal_in_future && !(92..=103).contains(&land) {
             continue;
         }
         if !goal_in_cold && (105..=110).contains(&land) {
@@ -230,8 +295,17 @@ pub fn select_best_capsule_index(
         if !goal_in_future && (92..=103).contains(&land) {
             continue;
         }
-        let total = if land == goal_map {
-            1
+        if !goal_in_nrd && (85..=91).contains(&land) {
+            continue;
+        }
+        if !goal_in_clan && matches!(land, 153 | 156..=159 | 165) {
+            continue;
+        }
+        if !goal_in_nhs && (122..=124).contains(&land) {
+            continue;
+        }
+        let total_cost = if land == goal_map {
+            CAPSULE_JUMP_COST
         } else {
             let Some(tail) = graph.find_path_with_task(land, goal_map, gender, task_id, penalties, now_ms) else {
                 continue;
@@ -239,12 +313,12 @@ pub fn select_best_capsule_index(
             if tail.iter().any(|e| e.cost >= 200) {
                 continue;
             }
-            1 + tail.len()
+            CAPSULE_JUMP_COST + route_cost(&tail)
         };
-        if total < best_total {
-            best_total = total;
+        if total_cost < best_cost {
+            best_cost = total_cost;
             best = Some((idx, land));
-            if total == 1 {
+            if total_cost <= CAPSULE_JUMP_COST {
                 break;
             }
         }

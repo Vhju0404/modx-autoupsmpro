@@ -4,8 +4,8 @@ use std::sync::Arc;
 use crate::bot::boss_radar::BossRadar;
 use crate::bot::combat::{
     compute_cluster_stand_x, effective_skill_range, fire_fast_attack, has_any_mob_in_range,
-    is_fly_mob, is_mob_allowed, is_tdlt_active, pick_attack_skill, pick_best_mob,
-    pick_range_reference_skill, step_move_bounded, step_tdlt_blink, try_pick_item,
+    is_fly_mob, is_mob_allowed, is_tdlt_active, pick_attack_skill, pick_range_reference_skill,
+    select_combat_target, step_move_bounded, step_tdlt_blink, try_pick_item,
 };
 use crate::bot::combo::ComboRunner;
 use crate::bot::goback::GobackState;
@@ -278,6 +278,10 @@ impl BotFsm {
             return;
         }
         if !st.in_world() {
+            if st.has_entered_world() && st.is_loading_map {
+                self.set_status("LoadingMap", "Đang tải bản đồ");
+                return;
+            }
             let msg = match &st.last_dialog {
                 Some(d) if !d.is_empty() => {
                     let short: String = d.chars().take(72).collect();
@@ -669,7 +673,9 @@ impl BotFsm {
         };
 
         let mob_refs: Vec<&_> = mobs_snap.iter().collect();
-        let Some(primary) = pick_best_mob(st, &mob_refs, pick_rx, pick_ry, tdlt_blink) else { return };
+        let Some((primary, attack_pool, ks_active)) = select_combat_target(
+            st, &mob_refs, pick_rx, pick_ry, tdlt_blink, self.profile.ks_skip_hp_pct, now_ms,
+        ) else { return };
 
         // Theo dõi riêng số phát hụt liên tiếp trên CÙNG 1 con quái (chỉ đánh dấu quái ảo nếu trượt >= 4 phát ngay tâm!)
         let same_mob = self.last_target_mob_id == Some(primary.mob_id);
@@ -744,11 +750,12 @@ impl BotFsm {
         } else {
             self.same_mob_miss_count = 0;
         }
-        fire_fast_attack(st, &skill, primary, &mob_refs, tdlt_stand_still, now_ms, out_pkts);
+        fire_fast_attack(st, &skill, primary, &attack_pool, tdlt_stand_still, now_ms, out_pkts);
         self.last_target_mob_id = Some(primary.mob_id);
         self.last_attack_ms = now_ms;
         let tag = if tdlt_blink { "TĐLT Tàn sát" } else if tdlt_active { "TĐLT Đứng im" } else { "Up Chay" };
-        self.set_status("TrainCombat", format!("{} · {} ({}ms)", tag, skill.name, eff_cd));
+        let ks_tag = if ks_active { format!(" · KS<{}%", self.profile.ks_skip_hp_pct) } else { String::new() };
+        self.set_status("TrainCombat", format!("{}{} · {} ({}ms)", tag, ks_tag, skill.name, eff_cd));
     }
 
     fn check_targets_reached(&self, st: &SessionState, now_ms: i64) -> Option<String> {

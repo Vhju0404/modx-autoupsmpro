@@ -14,6 +14,9 @@ namespace Mod
             ModHost.Register(SessionGuard.Instance);
             ModHost.Register(MapRouter.Instance);
             ModHost.Register(CaptchaSender.Instance);
+#if DEBUG
+            ModHost.Register(DevPilot.Instance);
+#endif
             ModHost.Register(UpSmProPlugin.Instance);
         }
 

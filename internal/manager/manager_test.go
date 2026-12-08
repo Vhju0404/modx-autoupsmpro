@@ -257,4 +257,22 @@ func TestDailyCycleMaintenanceResetAndSpreadZones(t *testing.T) {
 	if g1After.FarmZoneID != -1 {
 		t.Fatalf("expected FarmZoneID=-1 after resetAuto, got %d", g1After.FarmZoneID)
 	}
+
+	// SpreadAccountMaps: rải xoay vòng 2 map cho 3 acc -> [155, 29, 155], rồi trả về Map chung (-1)
+	if n, err := mgr.SpreadAccountMaps(nil, []int{155, 29}, false, true); err != nil || n != 3 {
+		t.Fatalf("SpreadAccountMaps failed: n=%d err=%v", n, err)
+	}
+	m1, _ := st.GetAccountByID(a1.ID)
+	m2, _ := st.GetAccountByID(a2.ID)
+	m3, _ := st.GetAccountByID(a3.ID)
+	if m1.FarmMapID != 155 || m2.FarmMapID != 29 || m3.FarmMapID != 155 {
+		t.Fatalf("unexpected spread maps: [%d,%d,%d]", m1.FarmMapID, m2.FarmMapID, m3.FarmMapID)
+	}
+	if _, err := mgr.SpreadAccountMaps([]string{a2.ID}, nil, true, true); err != nil {
+		t.Fatalf("SpreadAccountMaps resetCommon failed: %v", err)
+	}
+	m2After, _ := st.GetAccountByID(a2.ID)
+	if m2After.FarmMapID != -1 {
+		t.Fatalf("expected a2 FarmMapID=-1 after resetCommon, got %d", m2After.FarmMapID)
+	}
 }

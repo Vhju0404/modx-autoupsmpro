@@ -34,6 +34,7 @@ namespace ModKit
         public static Func<string, bool> CaptchaAnswerHandler { get; set; }
         public static Action<int> OnMobDamagedHook { get; set; }
         public static Action<int> OnMobKilledHook { get; set; }
+        public static Action<int> OnOtherAttackMobHook { get; set; }
 
         public static void NotifyMobDamaged(int mobId)
         {
@@ -43,6 +44,11 @@ namespace ModKit
         public static void NotifyMobKilled(int mobId)
         {
             try { OnMobKilledHook?.Invoke(mobId); } catch { }
+        }
+
+        public static void NotifyOtherAttackMob(int attackerCharId)
+        {
+            try { OnOtherAttackMobHook?.Invoke(attackerCharId); } catch { }
         }
 
         public static void Register(IModPlugin plugin)

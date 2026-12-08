@@ -40,10 +40,7 @@ window.TAB_TRAIN = {
     this._mounted = true;
     this._lastLiveSig = liveSig;
 
-    const mapOptGroups = NRO_CATALOG.maps.map((g) =>
-      `<optgroup label="${FMT.esc(g.group)}">${g.items.map(([id, nm]) =>
-        `<option value="${id}" ${cfg.farm_map_id === id ? "selected" : ""}>[${id}] ${FMT.esc(nm)}</option>`).join("")}</optgroup>`
-    ).join("");
+    const mapOptGroups = NRO_CATALOG.renderMapOptions(cfg.farm_map_id ?? 29);
 
     const liveHtml = `<div id="tLiveSkillsBox">${this._buildLiveSkillsHtml(liveSkills)}</div>`;
 
@@ -70,10 +67,14 @@ window.TAB_TRAIN = {
         <div class="pro-card">
           <div class="pro-card-hdr"><span class="pro-card-title">🗺 1. Bản Đồ, Khu Vực &amp; Lọc Quái</span></div>
           <div class="form-grid">
-            <div class="form-field"><label>Chọn Map Up (toàn bộ NRO)</label>
-              <select id="tMapSel" onchange="document.getElementById('tMapId').value=this.value;APP_STATE.dirtyTabs.train=true">${mapOptGroups}</select>
+            <div class="form-field"><label>Chọn Map Up (gõ tên hoặc ID để lọc nhanh)</label>
+              <input id="tMapSearch" type="text" placeholder="🔍 Tìm tên map (vd: ngục tù, nam kame, lãnh địa...)" oninput="TAB_TRAIN.filterMapSelect(this.value)" style="margin-bottom:4px" />
+              <select id="tMapSel" onchange="TAB_TRAIN.onMapSelChange(this.value)">${mapOptGroups}</select>
             </div>
-            <div class="form-field"><label>Hoặc nhập ID Map tay</label><input id="tMapId" type="number" value="${cfg.farm_map_id ?? 29}" oninput="APP_STATE.dirtyTabs.train=true" /></div>
+            <div class="form-field"><label>Hoặc nhập ID Map tay</label>
+              <input id="tMapId" type="number" value="${cfg.farm_map_id ?? 29}" oninput="TAB_TRAIN.onMapIdInput(this.value)" />
+              <div id="tMapHint" class="text-dim" style="font-size:11px;margin-top:3px">→ ${FMT.esc(NRO_CATALOG.mapLabel(cfg.farm_map_id ?? 29))}</div>
+            </div>
             <div class="form-field"><label>Khu Up (-1 = tự tách/chọn khu vắng; ≥0 = cố định)</label><input id="tZoneId" type="number" value="${cfg.farm_zone_id ?? -1}" /></div>
             <div class="form-field"><label>Đổi khu khi ≥ N người</label><input id="tMaxPl" type="number" min="1" max="30" value="${cfg.max_players_zone ?? 3}" /></div>
             <div class="form-field"><label>Lọc HP quái tối thiểu (0=tắt)</label><input id="tMinHp" type="number" value="${cfg.min_mob_hp || 0}" /></div>
@@ -86,6 +87,16 @@ window.TAB_TRAIN = {
               </select>
             </div>
             <div class="form-field"><label>Chỉ đánh quái tên chứa</label><input id="tMobName" value="${FMT.esc(cfg.target_mob_name || "")}" placeholder="vd: khỉ, ốc mượn hồn..." /></div>
+            <div class="form-field" style="grid-column:1 / -1">
+              <label>💰 KS Vàng — bỏ qua quái dưới % HP khi có đối thủ đang đánh trong khu (0 = tắt)</label>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                <input id="tKsSkipHp" type="number" min="0" max="99" value="${cfg.ks_skip_hp_pct || 0}" style="max-width:110px" oninput="APP_STATE.dirtyTabs.train=true" />
+                <button type="button" class="btn-xs" onclick="TAB_TRAIN.setKsPct(0)">Tắt (0%)</button>
+                <button type="button" class="btn-xs" onclick="TAB_TRAIN.setKsPct(45)">45%</button>
+                <button type="button" class="btn-xs ok" onclick="TAB_TRAIN.setKsPct(50)">50% (KS Vàng)</button>
+                <span class="text-dim" style="font-size:11px">1 mình hoặc đối thủ đứng nhìn không đánh → tự đánh chết 100% như bình thường.</span>
+              </div>
+            </div>
           </div>
           <div class="toggle-row">
             <label class="chk-pill" title="Chỉ tích khi muốn ghi đè Map/Khu chung này lên tất cả acc (xóa khu riêng từng acc)"><input type="checkbox" id="tApplyMapAll" /> Áp dụng Map/Khu này cho mọi acc</label>
@@ -264,6 +275,34 @@ window.TAB_TRAIN = {
     const inp = document.getElementById("tMaxHours");
     if (inp) { inp.value = h; APP_STATE.dirtyTabs.train = true; }
   },
+  setKsPct(v) {
+    const inp = document.getElementById("tKsSkipHp");
+    if (inp) { inp.value = v; APP_STATE.dirtyTabs.train = true; }
+  },
+  filterMapSelect(query) {
+    const sel = document.getElementById("tMapSel");
+    const cur = parseInt(document.getElementById("tMapId")?.value, 10);
+    if (sel) sel.innerHTML = NRO_CATALOG.renderMapOptions(Number.isFinite(cur) ? cur : 29, { query });
+  },
+  onMapSelChange(val) {
+    const id = parseInt(val, 10);
+    if (!Number.isFinite(id)) return;
+    const inp = document.getElementById("tMapId");
+    const hint = document.getElementById("tMapHint");
+    if (inp) inp.value = id;
+    if (hint) hint.textContent = "→ " + NRO_CATALOG.mapLabel(id);
+    APP_STATE.dirtyTabs.train = true;
+  },
+  onMapIdInput(val) {
+    const id = parseInt(val, 10);
+    const sel = document.getElementById("tMapSel");
+    const hint = document.getElementById("tMapHint");
+    if (Number.isFinite(id)) {
+      if (sel) sel.value = String(id);
+      if (hint) hint.textContent = "→ " + NRO_CATALOG.mapLabel(id);
+    }
+    APP_STATE.dirtyTabs.train = true;
+  },
   onAutoSplitToggle(checked) {
     APP_STATE.dirtyTabs.train = true;
     const zEl = document.getElementById("tZoneId");
@@ -310,6 +349,7 @@ window.TAB_TRAIN = {
       max_mob_hp: parseInt(document.getElementById("tMaxHp").value, 10) || 0,
       mob_kind_filter: document.getElementById("tMobKind").value || "all",
       target_mob_name: document.getElementById("tMobName").value.trim(),
+      ks_skip_hp_pct: Math.max(0, Math.min(99, parseInt(document.getElementById("tKsSkipHp")?.value, 10) || 0)),
       lock_zone: document.getElementById("tLockZone").checked,
       avoid_crowded: document.getElementById("tAvoidCrowd").checked,
       auto_split_zones: document.getElementById("tAutoSplit").checked,

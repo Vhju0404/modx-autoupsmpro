@@ -12,6 +12,8 @@ window.MODALS = {
 
   openAccountModal(existing = null) {
     const svs = APP_STATE.snapshot.servers || [];
+    const cfg = APP_STATE.snapshot.settings || {};
+    const commonMap = cfg.farm_map_id ?? 29;
     const acc = existing || {
       id: "", username: "", password: "", server: svs[0]?.id || "sv1", note: "",
       proxy_mode: "", proxy: "", proxy_type: "http", run_mode: "", enabled: true,
@@ -19,6 +21,7 @@ window.MODALS = {
       goback_use_coords: false, goback_x: -1, goback_y: -1, target_power: 0, target_gold: 0
     };
     const svOpts = svs.map((s) => `<option value="${FMT.esc(s.id)}" ${s.id === acc.server ? "selected" : ""}>${FMT.esc(s.name)} (${FMT.esc(s.id)})</option>`).join("");
+    const accMapOpts = NRO_CATALOG.renderMapOptions(acc.farm_map_id, { includeCommon: true, commonMapId: commonMap });
     this.open(`
       <div class="modal-header">
         <strong>${existing ? "Sửa Tài Khoản" : "Thêm Tài Khoản Mới"}</strong>
@@ -45,7 +48,12 @@ window.MODALS = {
             </select>
           </div>
           <div class="form-field"><label>Proxy tĩnh riêng (tùy chọn)</label><input id="mAccProxy" value="${FMT.esc(acc.proxy || "")}" placeholder="ip:port:user:pass" /></div>
-          <div class="form-field"><label>Map Up riêng (-1 = theo chung)</label><input id="mAccMap" type="number" value="${acc.farm_map_id}" /></div>
+          <div class="form-field"><label>Map Up riêng (theo tên rõ ràng)</label>
+            <select id="mAccMapSel" onchange="document.getElementById('mAccMap').value=this.value">${accMapOpts}</select>
+          </div>
+          <div class="form-field"><label>ID Map riêng (-1 = theo chung)</label>
+            <input id="mAccMap" type="number" min="-1" max="250" value="${acc.farm_map_id}" oninput="document.getElementById('mAccMapSel').value=this.value" />
+          </div>
           <div class="form-field"><label>Khu riêng (-1 = tự chọn)</label><input id="mAccZone" type="number" value="${acc.farm_zone_id}" /></div>
           <div class="form-field"><label>Mục tiêu SM riêng (0 = chung)</label><input id="mAccTPow" type="number" value="${acc.target_power || 0}" /></div>
           <div class="form-field"><label>Mục tiêu Vàng riêng (0 = chung)</label><input id="mAccTGold" type="number" value="${acc.target_gold || 0}" /></div>
@@ -82,7 +90,9 @@ window.MODALS = {
 
   openImportModal() {
     const svs = APP_STATE.snapshot.servers || [];
+    const commonMap = (APP_STATE.snapshot.settings || {}).farm_map_id ?? 29;
     const svOpts = svs.map((s) => `<option value="${FMT.esc(s.id)}">${FMT.esc(s.name)} (${FMT.esc(s.id)})</option>`).join("");
+    const mapOpts = NRO_CATALOG.renderMapOptions(-1, { includeCommon: true, commonMapId: commonMap });
     this.open(`
       <div class="modal-header">
         <strong>Nhập Nhiều Tài Khoản</strong>
@@ -91,11 +101,11 @@ window.MODALS = {
       <div class="modal-body">
         <div class="form-grid" style="margin-bottom:10px">
           <div class="form-field"><label>Server mặc định (nếu dòng không ghi SV)</label><select id="mImpSv">${svOpts}</select></div>
-          <div class="form-field"><label>Map Up mặc định (-1 = theo cài đặt chung)</label><input id="mImpMap" type="number" value="-1" /></div>
+          <div class="form-field"><label>Map Up mặc định (nếu dòng không ghi cột 5)</label><select id="mImpMap">${mapOpts}</select></div>
         </div>
         <div class="form-field">
-          <label>Danh sách (mỗi dòng 1 acc: <code>user|pass</code> hoặc <code>user|pass|sv1|proxy</code>)</label>
-          <textarea id="mImpTxt" rows="9" placeholder="acc1@gmail.com|matkhau1|sv15&#10;acc2@gmail.com|matkhau2|super1&#10;acc3@gmail.com|matkhau3|vip2"></textarea>
+          <label>Danh sách (mỗi dòng 1 acc: <code>user|pass</code> hoặc <code>user|pass|sv|proxy|mapId</code>)</label>
+          <textarea id="mImpTxt" rows="9" placeholder="acc1@gmail.com|matkhau1|super3||155&#10;acc2@gmail.com|matkhau2|super3||29&#10;acc3@gmail.com|matkhau3|sv15"></textarea>
         </div>
       </div>
       <div class="modal-footer">
@@ -252,30 +262,35 @@ window.MODALS = {
     };
   },
 
-  openAccountZoneModal(acc) {
+  openAccountZoneModal(acc, displayLabel = "") {
     const cfg = APP_STATE.snapshot.settings || {};
-    const curMap = acc.farm_map_id >= 0 ? acc.farm_map_id : cfg.farm_map_id;
-    const mapOpts = `<option value="-1" ${acc.farm_map_id < 0 ? "selected" : ""}>Theo Map chung (M${cfg.farm_map_id ?? 29})</option>` +
-      NRO_CATALOG.maps.map((g) =>
-        `<optgroup label="${FMT.esc(g.group)}">${g.items.map(([id, nm]) =>
-          `<option value="${id}" ${acc.farm_map_id === id ? "selected" : ""}>[${id}] ${FMT.esc(nm)}</option>`).join("")}</optgroup>`
-      ).join("");
+    const commonMap = cfg.farm_map_id ?? 29;
+    const label = displayLabel || acc.username;
+    const mapOpts = NRO_CATALOG.renderMapOptions(acc.farm_map_id, { includeCommon: true, commonMapId: commonMap });
     const quickZones = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].map((z) =>
       `<button type="button" class="btn-xs ${acc.farm_zone_id === z ? "ok" : ""}" onclick="document.getElementById('mQzZone').value=${z}">${z < 0 ? "Auto" : "K" + z}</button>`
     ).join("");
+    const curHint = acc.farm_map_id >= 0
+      ? NRO_CATALOG.mapLabel(acc.farm_map_id)
+      : `Theo Map chung — ${NRO_CATALOG.mapLabel(commonMap)}`;
 
     this.open(`
       <div class="modal-header">
-        <strong>🗺 Chọn Nhanh Map &amp; Khu — ${FMT.esc(acc.username)}</strong>
+        <strong>🗺 Chọn Nhanh Map &amp; Khu — ${FMT.esc(label)}</strong>
         <button class="btn btn-sm" onclick="MODALS.close()">✕</button>
       </div>
       <div class="modal-body">
+        <div class="form-field" style="margin-bottom:8px">
+          <label>🔍 Tìm nhanh Map theo tên hoặc ID</label>
+          <input id="mQzSearch" type="text" placeholder="Gõ tên map (vd: ngục tù, nam kame, rừng dương xỉ, 155...)" />
+        </div>
         <div class="form-grid" style="margin-bottom:10px">
           <div class="form-field"><label>Chọn Map Up riêng</label>
-            <select id="mQzMapSel" onchange="document.getElementById('mQzMap').value=this.value">${mapOpts}</select>
+            <select id="mQzMapSel">${mapOpts}</select>
           </div>
-          <div class="form-field"><label>Hoặc nhập ID Map (-1 = theo chung M${curMap})</label>
+          <div class="form-field"><label>Hoặc nhập ID Map (-1 = theo chung)</label>
             <input id="mQzMap" type="number" min="-1" max="250" value="${acc.farm_map_id}" />
+            <div id="mQzMapHint" class="text-dim" style="font-size:11px;margin-top:3px">→ ${FMT.esc(curHint)}</div>
           </div>
           <div class="form-field"><label>Khu Up (-1 = tự chọn/tách khu; 0..99 = cố định)</label>
             <input id="mQzZone" type="number" min="-1" max="99" value="${acc.farm_zone_id}" />
@@ -288,6 +303,29 @@ window.MODALS = {
         <button class="btn btn-primary" id="mQzSaveBtn">💾 Áp Dụng Ngay</button>
       </div>
     `);
+    const updateHint = (val) => {
+      const h = document.getElementById("mQzMapHint");
+      if (!h) return;
+      h.textContent = "→ " + (val >= 0 ? NRO_CATALOG.mapLabel(val) : `Theo Map chung — ${NRO_CATALOG.mapLabel(commonMap)}`);
+    };
+    document.getElementById("mQzSearch").oninput = (e) => {
+      const sel = document.getElementById("mQzMapSel");
+      const cur = parseInt(document.getElementById("mQzMap").value, 10);
+      if (sel) sel.innerHTML = NRO_CATALOG.renderMapOptions(Number.isFinite(cur) ? cur : -1, { includeCommon: true, commonMapId: commonMap, query: e.target.value });
+    };
+    document.getElementById("mQzMapSel").onchange = (e) => {
+      const v = parseInt(e.target.value, 10);
+      if (!Number.isFinite(v)) return;
+      document.getElementById("mQzMap").value = v;
+      updateHint(v);
+    };
+    document.getElementById("mQzMap").oninput = (e) => {
+      const v = parseInt(e.target.value, 10);
+      if (!Number.isFinite(v)) return;
+      const sel = document.getElementById("mQzMapSel");
+      if (sel) sel.value = String(v);
+      updateHint(v);
+    };
     document.getElementById("mQzSaveBtn").onclick = async () => {
       try {
         const m = parseInt(document.getElementById("mQzMap").value, 10);
@@ -305,7 +343,164 @@ window.MODALS = {
           goback_zone_id: acc.goback_zone_id >= 0 ? nextZone : acc.goback_zone_id
         });
         MODALS.close();
-        FMT.toast(`Đã đổi ${acc.username} → ${m >= 0 ? "M" + m : "Map chung"} · ${z >= 0 ? "K" + z : "Khu Auto"}!`, "success");
+        const mTxt = nextMap >= 0 ? NRO_CATALOG.mapLabel(nextMap) : "Map chung";
+        FMT.toast(`Đã đổi ${label} → ${mTxt} · ${nextZone >= 0 ? "K" + nextZone : "Khu Auto"}!`, "success");
+      } catch (e) { FMT.toast(e.message, "error"); }
+    };
+  },
+
+  openBulkMapModal() {
+    const accounts = APP_STATE.snapshot.accounts || [];
+    const cfg = APP_STATE.snapshot.settings || {};
+    const commonMap = cfg.farm_map_id ?? 29;
+    const selIds = Array.from(APP_STATE.selectedIds);
+    const targetRows = selIds.length > 0 ? accounts.filter((r) => APP_STATE.selectedIds.has(r.account.id)) : accounts;
+    const pickedMaps = [];
+
+    const renderMapChips = (query = "") => {
+      const q = NRO_CATALOG.foldVi(query);
+      return NRO_CATALOG.maps.map((g) => {
+        const grpFold = NRO_CATALOG.foldVi(g.group);
+        const direct = g.items.filter(([id, nm]) =>
+          !q || String(id).includes(q) || NRO_CATALOG.foldVi(nm).includes(q)
+        );
+        const items = direct.length ? direct : (q && grpFold.includes(q) ? g.items : []);
+        if (!items.length) return "";
+        return `<div class="skill-planet-group" style="margin-bottom:6px">
+          <div class="skill-planet-title">${FMT.esc(g.group)}</div>
+          <div class="skill-chip-grid">${items.map(([id, nm]) => {
+            const idx = pickedMaps.indexOf(id);
+            return `<button type="button" class="skill-chip ${idx >= 0 ? "active" : ""}" data-mid="${id}">${idx >= 0 ? `#${idx + 1} ` : ""}${FMT.esc(nm)} (${id})</button>`;
+          }).join("")}</div>
+        </div>`;
+      }).join("") || `<div class="text-dim" style="padding:8px">Không có map nào khớp "${FMT.esc(query)}"</div>`;
+    };
+
+    const renderPreview = () => {
+      const box = document.getElementById("mBmPreview");
+      if (!box) return;
+      if (!pickedMaps.length) {
+        box.innerHTML = `<span class="text-dim">Chưa chọn map nào — bấm vào tên map bên trên để rải xoay vòng (mỗi acc 1 map).</span>`;
+        return;
+      }
+      const lines = targetRows.slice(0, 8).map((r, idx) => {
+        const mid = pickedMaps[idx % pickedMaps.length];
+        return `<span class="badge badge-live" style="margin:2px">${FMT.esc(r.display_label)} → ${FMT.esc(NRO_CATALOG.mapLabel(mid))}</span>`;
+      });
+      if (targetRows.length > 8) lines.push(`<span class="text-dim">...+${targetRows.length - 8} acc khác</span>`);
+      box.innerHTML = lines.join(" ");
+    };
+
+    const singleOpts = NRO_CATALOG.renderMapOptions(commonMap);
+    this.open(`
+      <div class="modal-header">
+        <strong>🗺 Gán / Rải Map Cho Nhiều Tài Khoản</strong>
+        <button class="btn btn-sm" onclick="MODALS.close()">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="text-dim" style="margin-top:0;font-size:12px">
+          Phạm vi: <strong>${selIds.length > 0 ? `${selIds.length} acc đang tick chọn` : `Toàn bộ ${accounts.length} acc`}</strong>.
+          Chọn chế độ gán 1 map chung cho cả nhóm hoặc tick nhiều map để rải mỗi acc 1 map.
+        </p>
+        <div style="display:flex;gap:6px;margin-bottom:10px">
+          <button type="button" class="btn btn-sm btn-primary" id="mBmTabSingle">📍 Gán 1 Map Chung</button>
+          <button type="button" class="btn btn-sm" id="mBmTabSpread">🔀 Rải Mỗi Acc 1 Map</button>
+        </div>
+        <div id="mBmSinglePane">
+          <div class="form-field" style="margin-bottom:6px">
+            <label>🔍 Tìm nhanh tên Map</label>
+            <input id="mBmSingleSearch" type="text" placeholder="vd: ngục tù, nam kame, thung lũng..." />
+          </div>
+          <div class="form-field">
+            <label>Chọn Map áp dụng cho nhóm acc</label>
+            <select id="mBmSingleSel">${singleOpts}</select>
+          </div>
+        </div>
+        <div id="mBmSpreadPane" class="hidden">
+          <div style="display:flex;gap:6px;margin-bottom:6px">
+            <input id="mBmSpreadSearch" type="text" placeholder="🔍 Lọc tên map để tick nhanh..." style="flex:1" />
+            <button type="button" class="btn btn-sm" id="mBmClearPicked">Xóa chọn (0)</button>
+          </div>
+          <div id="mBmChipBox" style="max-height:200px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;padding:6px">${renderMapChips()}</div>
+          <div id="mBmPreview" style="margin-top:8px;font-size:11.5px;display:flex;flex-wrap:wrap;gap:3px"></div>
+        </div>
+        <div class="toggle-row" style="margin-top:10px">
+          <label class="chk-pill"><input type="checkbox" id="mBmResetGb" checked /> Xóa Goback cũ để acc chạy ngay sang map mới</label>
+        </div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between">
+        <button class="btn" id="mBmResetCommonBtn">↺ Trả Về Map Chung</button>
+        <div style="display:flex;gap:6px">
+          <button class="btn" onclick="MODALS.close()">Đóng</button>
+          <button class="btn btn-primary" id="mBmApplyBtn">🗺 Áp Dụng Ngay</button>
+        </div>
+      </div>
+    `);
+
+    let mode = "single";
+    const switchMode = (next) => {
+      mode = next;
+      document.getElementById("mBmSinglePane").classList.toggle("hidden", mode !== "single");
+      document.getElementById("mBmSpreadPane").classList.toggle("hidden", mode !== "spread");
+      document.getElementById("mBmTabSingle").classList.toggle("btn-primary", mode === "single");
+      document.getElementById("mBmTabSpread").classList.toggle("btn-primary", mode === "spread");
+      if (mode === "spread") renderPreview();
+    };
+    document.getElementById("mBmTabSingle").onclick = () => switchMode("single");
+    document.getElementById("mBmTabSpread").onclick = () => switchMode("spread");
+
+    document.getElementById("mBmSingleSearch").oninput = (e) => {
+      const sel = document.getElementById("mBmSingleSel");
+      const cur = parseInt(sel.value, 10);
+      sel.innerHTML = NRO_CATALOG.renderMapOptions(Number.isFinite(cur) ? cur : commonMap, { query: e.target.value });
+    };
+
+    const rebindChips = () => {
+      const box = document.getElementById("mBmChipBox");
+      box.innerHTML = renderMapChips(document.getElementById("mBmSpreadSearch").value);
+      box.querySelectorAll("button[data-mid]").forEach((btn) => {
+        btn.onclick = () => {
+          const mid = parseInt(btn.getAttribute("data-mid"), 10);
+          const idx = pickedMaps.indexOf(mid);
+          if (idx >= 0) pickedMaps.splice(idx, 1);
+          else pickedMaps.push(mid);
+          document.getElementById("mBmClearPicked").textContent = `Xóa chọn (${pickedMaps.length})`;
+          rebindChips();
+          renderPreview();
+        };
+      });
+    };
+    document.getElementById("mBmSpreadSearch").oninput = rebindChips;
+    document.getElementById("mBmClearPicked").onclick = () => {
+      pickedMaps.length = 0;
+      document.getElementById("mBmClearPicked").textContent = "Xóa chọn (0)";
+      rebindChips();
+      renderPreview();
+    };
+    rebindChips();
+
+    document.getElementById("mBmResetCommonBtn").onclick = async () => {
+      try {
+        const reset_goback = document.getElementById("mBmResetGb").checked;
+        const r = await API.hotAction("all", "spread_maps", { ids: selIds, map_ids: [], reset_common: true, reset_goback });
+        MODALS.close();
+        FMT.toast(`Đã trả ${r.updated} acc về theo Map chung!`, "success");
+      } catch (e) { FMT.toast(e.message, "error"); }
+    };
+    document.getElementById("mBmApplyBtn").onclick = async () => {
+      try {
+        const reset_goback = document.getElementById("mBmResetGb").checked;
+        const map_ids = mode === "single"
+          ? [parseInt(document.getElementById("mBmSingleSel").value, 10)]
+          : pickedMaps.slice();
+        if (!map_ids.length || map_ids.some((x) => !Number.isFinite(x) || x < 0))
+          return FMT.toast("Hãy chọn ít nhất 1 map hợp lệ", "warn");
+        const r = await API.hotAction("all", "spread_maps", { ids: selIds, map_ids, reset_common: false, reset_goback });
+        MODALS.close();
+        const msg = map_ids.length === 1
+          ? `Đã gán ${NRO_CATALOG.mapLabel(map_ids[0])} cho ${r.updated} acc!`
+          : `Đã rải ${map_ids.length} map cho ${r.updated} acc!`;
+        FMT.toast(msg, "success");
       } catch (e) { FMT.toast(e.message, "error"); }
     };
   },

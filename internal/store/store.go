@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -312,6 +313,14 @@ func (s *Store) ImportAccountsText(raw string, defaultServer string, defaultMapI
 		if len(parts) >= 4 {
 			proxyStr = strings.TrimSpace(parts[3])
 		}
+		lineMapID := defaultMapID
+		hasLineMap := false
+		if len(parts) >= 5 && strings.TrimSpace(parts[4]) != "" {
+			if mid, err := strconv.Atoi(strings.TrimSpace(parts[4])); err == nil && mid >= -1 && mid <= 250 {
+				lineMapID = mid
+				hasLineMap = true
+			}
+		}
 		sv = NormalizeServerID(sv)
 		idx := -1
 		for i := range s.Accounts {
@@ -325,6 +334,9 @@ func (s *Store) ImportAccountsText(raw string, defaultServer string, defaultMapI
 			if proxyStr != "" {
 				s.Accounts[idx].Proxy = proxyStr
 			}
+			if hasLineMap {
+				s.Accounts[idx].FarmMapID = lineMapID
+			}
 			updated++
 		} else {
 			acc := NormalizeAccount(model.Account{
@@ -334,7 +346,7 @@ func (s *Store) ImportAccountsText(raw string, defaultServer string, defaultMapI
 				Server:       sv,
 				Proxy:        proxyStr,
 				Enabled:      true,
-				FarmMapID:    defaultMapID,
+				FarmMapID:    lineMapID,
 				FarmZoneID:   -1,
 				GobackMapID:  -1,
 				GobackZoneID: -1,

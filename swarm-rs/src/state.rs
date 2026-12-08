@@ -345,6 +345,7 @@ pub struct SessionState {
     pub last_hit_confirm_ms: i64,
     pub last_attack_mob_ids: Vec<u8>,
     pub mobs_killed: u64,
+    pub rival_attack_until_ms: i64,
 }
 
 impl Default for SessionState {
@@ -453,13 +454,18 @@ impl Default for SessionState {
             last_hit_confirm_ms: 0,
             last_attack_mob_ids: Vec::new(),
             mobs_killed: 0,
+            rival_attack_until_ms: 0,
         }
     }
 }
 
 impl SessionState {
+    pub fn has_entered_world(&self) -> bool {
+        self.phase == ScreenPhase::InWorld && !self.char_name.is_empty()
+    }
+
     pub fn in_world(&self) -> bool {
-        self.phase == ScreenPhase::InWorld && !self.char_name.is_empty() && !self.is_loading_map
+        self.has_entered_world() && !self.is_loading_map
     }
 
     pub fn has_clan(&self) -> bool {
@@ -527,6 +533,22 @@ impl SessionState {
             .iter()
             .filter(|c| c.char_id > 0 && c.char_id != self.char_id && !c.is_die)
             .count()
+    }
+
+    pub fn is_rival_attacker(&self, attacker_cid: i32) -> bool {
+        if attacker_cid == 0 || attacker_cid == self.char_id || attacker_cid == -self.char_id {
+            return false;
+        }
+        !self.others.iter().any(|c| c.char_id == attacker_cid && c.type_pk == 5)
+    }
+
+    pub fn has_other_rival_unit(&self) -> bool {
+        self.others.iter().any(|c| {
+            c.char_id != 0
+                && c.char_id != self.char_id
+                && c.char_id != -self.char_id
+                && c.type_pk != 5
+        })
     }
 
     pub fn has_item_time(&self, icon_id: i16, now_ms: i64) -> bool {

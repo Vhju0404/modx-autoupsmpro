@@ -270,8 +270,13 @@ fn dispatch_inner(
         }
         -105 => {
             let max_time = rd.read_i16()?;
-            let _t_type = rd.read_i8()?;
-            let wait_ms = (max_time.clamp(1, 20) as i64) * 1000 + 400;
+            let t_type = rd.read_i8()?;
+            let wait_ms = if t_type == 0 {
+                // TeaMobi tự chuyển map miễn phí sau ~maxTime+5s; để fallback +15s tránh trừ 1 ngọc.
+                (max_time.clamp(1, 90) as i64) * 1000 + 15_000
+            } else {
+                600
+            };
             st.transport_pending = true;
             st.transport_sent = false;
             st.transport_ready_at_ms = now_ms + wait_ms;
@@ -606,6 +611,22 @@ fn dispatch_inner(
         -6 => {
             let cid = rd.read_i32()?;
             st.others.retain(|c| c.char_id != cid);
+            if !st.has_other_rival_unit() {
+                st.rival_attack_until_ms = 0;
+            }
+        }
+        54 | -4 => {
+            let cid = rd.read_i32()?;
+            if st.is_rival_attacker(cid) {
+                st.rival_attack_until_ms = now_ms + crate::bot::combat::RIVAL_ATTACK_WINDOW_MS;
+            }
+        }
+        -45 => {
+            let sub = rd.read_i8()?;
+            let cid = rd.read_i32()?;
+            if matches!(sub, 4 | 20 | 21) && st.is_rival_attacker(cid) {
+                st.rival_attack_until_ms = now_ms + crate::bot::combat::RIVAL_ATTACK_WINDOW_MS;
+            }
         }
         -7 => {
             let cid = rd.read_i32()?;

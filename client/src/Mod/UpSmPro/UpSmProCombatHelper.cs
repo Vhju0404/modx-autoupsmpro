@@ -19,6 +19,99 @@ namespace Mod.UpSmPro
         public static readonly HashSet<int> MeleeSkillIds = new HashSet<int> { 0, 2, 4, 17, 9 };
         public static readonly HashSet<int> SupportSkillIds = new HashSet<int> { 6, 7, 8, 12, 13, 14, 19, 21 };
         public static readonly HashSet<int> SlowExtraCdSkillIds = new HashSet<int> { 7, 18, 20, 22, 23 };
+        public const long RivalAttackWindowMs = 12_000L;
+
+        public static bool IsRivalAttacker(int attackerCharId, int myCharId, int attackerTypePk)
+        {
+            if (attackerCharId == 0 || attackerCharId == myCharId || attackerCharId == -myCharId) return false;
+            return attackerTypePk != 5; // bỏ qua Boss (cTypePk == 5), giữ cả người chơi lẫn đệ tử đối thủ
+        }
+
+        public static bool HasOtherRivalUnitInMap(Char me)
+        {
+            if (me == null || GameScr.vCharInMap == null) return false;
+            for (int i = 0; i < GameScr.vCharInMap.size(); i++)
+            {
+                if (GameScr.vCharInMap.elementAt(i) is not Char other) continue;
+                if (IsRivalAttacker(other.charID, me.charID, other.cTypePk)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>KS vàng (nghiêm ngặt >=): HP == 50% vẫn đánh tiếp cho tụt hẳn dưới 50%; chỉ bỏ qua khi HP% &lt; ngưỡng.</summary>
+        public static bool IsMobAboveKsThreshold(long hp, long maxHp, int ksSkipHpPct)
+        {
+            if (ksSkipHpPct <= 0 || maxHp <= 0) return true;
+            if (hp <= 0) return false;
+            if (maxHp <= 90_000_000_000_000_000L)
+                return hp * 100L >= maxHp * ksSkipHpPct;
+            return (hp / 100L) * 100L >= (maxHp / 100L) * ksSkipHpPct;
+        }
+
+        public static int MobHpPermille(long hp, long maxHp)
+        {
+            if (maxHp <= 0) return 1000;
+            if (hp <= 0) return 0;
+            if (maxHp <= 9_000_000_000_000_000L)
+                return (int)System.Math.Clamp((hp * 1000L) / maxHp, 0L, 1000L);
+            return (int)System.Math.Clamp((hp / (maxHp / 1000L)), 0L, 1000L);
+        }
+
+        public static List<Mob> FilterKsMobs(List<Mob> validMobs, int ksSkipHpPct)
+        {
+            var list = new List<Mob>(validMobs?.Count ?? 0);
+            if (validMobs == null) return list;
+            for (int i = 0; i < validMobs.Count; i++)
+            {
+                Mob m = validMobs[i];
+                if (IsMobAboveKsThreshold(m.hp, m.maxHp, ksSkipHpPct))
+                    list.Add(m);
+            }
+            return list;
+        }
+
+        /// <summary>Chọn quái KS vàng: ưu tiên quái đầy máu (100% trước 55%), cùng %HP chọn gần nhất.</summary>
+        public static Mob PickBestMobKs(Char me, List<Mob> ksMobs, int rx, int ry)
+        {
+            if (me == null || ksMobs == null || ksMobs.Count == 0) return null;
+            Mob bestIn = null;
+            long bestInScore = long.MinValue;
+            Mob bestAny = null;
+            long bestAnyScore = long.MinValue;
+            for (int i = 0; i < ksMobs.Count; i++)
+            {
+                Mob m = ksMobs[i];
+                (int mx, int my) = MobAnchor(m);
+                int dx = System.Math.Abs(me.cx - mx);
+                int dy = System.Math.Abs(me.cy - my);
+                long score = MobHpPermille(m.hp, m.maxHp) * 100_000L - (dx + dy);
+                if (dx <= rx && dy <= ry && score > bestInScore) { bestInScore = score; bestIn = m; }
+                if (score > bestAnyScore) { bestAnyScore = score; bestAny = m; }
+            }
+            return bestIn ?? bestAny;
+        }
+
+        /// <summary>Fallback chống đứng chờ: khi mọi quái trong khu đã dưới ngưỡng %, dứt điểm con ít máu nhất để mau hồi sinh.</summary>
+        public static Mob PickLowestHpMob(Char me, List<Mob> mobs)
+        {
+            if (me == null || mobs == null || mobs.Count == 0) return null;
+            Mob best = null;
+            long bestHp = long.MaxValue;
+            int bestDist = int.MaxValue;
+            for (int i = 0; i < mobs.Count; i++)
+            {
+                Mob m = mobs[i];
+                (int mx, int my) = MobAnchor(m);
+                int dist = System.Math.Abs(me.cx - mx) + System.Math.Abs(me.cy - my);
+                if (m.hp < bestHp || (m.hp == bestHp && dist < bestDist))
+                {
+                    bestHp = m.hp;
+                    bestDist = dist;
+                    best = m;
+                }
+            }
+            return best;
+        }
 
         /// <summary>Hàm thuần tính hồi chiêu khớp Mod PC AutoCombatModule.GetSkillCooldown (test được bằng DST).</summary>
         public static long ComputeSkillCooldownMs(int skillTemplateId, int baseCooldownMs, string paceMode, UpSmProAutoTuner tuner = null)

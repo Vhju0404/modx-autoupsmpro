@@ -30,6 +30,7 @@ namespace Mod.UpSmPro
             engine.OnEmitEvent = (kind, msg) => bridge.SendEvent(kind, msg);
             ModHost.OnMobDamagedHook = engine.OnMobDamaged;
             ModHost.OnMobKilledHook = engine.OnMobKilled;
+            ModHost.OnOtherAttackMobHook = engine.OnOtherAttackMob;
 
             string profileFile = ModConfig.GetExtra("profileFile");
             if (!string.IsNullOrWhiteSpace(profileFile))
@@ -45,6 +46,7 @@ namespace Mod.UpSmPro
         {
             ModHost.OnMobDamagedHook = null;
             ModHost.OnMobKilledHook = null;
+            ModHost.OnOtherAttackMobHook = null;
             bridge.Stop();
         }
 

@@ -67,6 +67,7 @@ namespace Mod.Core
         public override void OnMapLoaded(int mapId, int zoneId) { if (enabled) AppendTrace($"MAP_LOAD id={mapId} name={TileMap.mapName ?? ""} zone={zoneId}"); }
         public override void OnDisconnected(bool isMainSession) { if (enabled) AppendTrace($"DISC main={isMainSession} screen={GameCanvas.currentScreen?.GetType().Name ?? "null"}"); }
         public override void OnClientInput(string title, TField[] fields) { if (enabled) AppendTrace($"CLIENT_INPUT title={OneLine(title)} f0={OneLine(fields != null && fields.Length > 0 ? fields[0]?.name : "")}"); }
+        public override void OnTransportReceived(short maxTime, sbyte transportType) { if (enabled) AppendTrace($"TRANSPORT maxTime={maxTime} type={transportType} w={GameCanvas.w}"); }
 
         public void TracePacket(string dir, sbyte cmd, sbyte[] buf, int len)
         {

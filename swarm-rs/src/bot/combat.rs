@@ -13,6 +13,86 @@ pub const PUNCH_SKILL_IDS: &[i8] = &[0, 2, 4, 17];
 pub const MELEE_SKILL_IDS: &[i8] = &[0, 2, 4, 17, 9];
 pub const SUPPORT_SKILL_IDS: &[i8] = &[6, 7, 8, 12, 13, 14, 19, 21];
 pub const SLOW_EXTRA_CD_IDS: &[i8] = &[7, 18, 20, 22, 23];
+pub const RIVAL_ATTACK_WINDOW_MS: i64 = 12_000;
+
+/// KS vàng (nghiêm ngặt >=): HP == 50% vẫn đánh tiếp cho tụt hẳn dưới 50%; chỉ bỏ qua khi HP% < ngưỡng.
+pub fn is_mob_above_ks_threshold(hp: i64, max_hp: i64, ks_skip_hp_pct: i32) -> bool {
+    if ks_skip_hp_pct <= 0 || max_hp <= 0 {
+        return true;
+    }
+    if hp <= 0 {
+        return false;
+    }
+    (hp as i128) * 100 >= (max_hp as i128) * (ks_skip_hp_pct as i128)
+}
+
+pub fn mob_hp_permille(hp: i64, max_hp: i64) -> i64 {
+    if max_hp <= 0 {
+        return 1000;
+    }
+    if hp <= 0 {
+        return 0;
+    }
+    (((hp as i128) * 1000) / (max_hp as i128)).clamp(0, 1000) as i64
+}
+
+pub fn pick_best_mob_ks<'a>(
+    st: &SessionState,
+    ks_mobs: &[&'a MobState],
+    rx: i16,
+    ry: i16,
+) -> Option<&'a MobState> {
+    let in_range = ks_mobs
+        .iter()
+        .copied()
+        .filter(|m| (st.cx - m.x).abs() <= rx && (st.cy - m.y).abs() <= ry)
+        .max_by_key(|m| {
+            let dist = (st.cx - m.x).abs() as i64 + (st.cy - m.y).abs() as i64;
+            mob_hp_permille(m.hp, m.max_hp) * 100_000 - dist
+        });
+    if in_range.is_some() {
+        return in_range;
+    }
+    ks_mobs.iter().copied().max_by_key(|m| {
+        let dist = (st.cx - m.x).abs() as i64 + (st.cy - m.y).abs() as i64;
+        mob_hp_permille(m.hp, m.max_hp) * 100_000 - dist
+    })
+}
+
+pub fn pick_lowest_hp_mob<'a>(st: &SessionState, mobs: &[&'a MobState]) -> Option<&'a MobState> {
+    mobs.iter().copied().min_by_key(|m| {
+        let dist = (st.cx - m.x).abs() as i64 + (st.cy - m.y).abs() as i64;
+        (m.hp, dist)
+    })
+}
+
+/// Chọn mục tiêu + tập AoE: nếu ks_skip_hp_pct == 0 hoặc không có đối thủ đang đánh trong khu -> giữ nguyên 100% luồng train nhanh gốc.
+pub fn select_combat_target<'a>(
+    st: &SessionState,
+    mobs: &[&'a MobState],
+    pick_rx: i16,
+    pick_ry: i16,
+    tdlt_blink: bool,
+    ks_skip_hp_pct: i32,
+    now_ms: i64,
+) -> Option<(&'a MobState, Vec<&'a MobState>, bool)> {
+    let ks_active = ks_skip_hp_pct > 0 && now_ms <= st.rival_attack_until_ms && st.has_other_rival_unit();
+    if !ks_active {
+        let primary = pick_best_mob(st, mobs, pick_rx, pick_ry, tdlt_blink)?;
+        return Some((primary, mobs.to_vec(), false));
+    }
+    let ks_mobs: Vec<&'a MobState> = mobs
+        .iter()
+        .copied()
+        .filter(|m| is_mob_above_ks_threshold(m.hp, m.max_hp, ks_skip_hp_pct))
+        .collect();
+    if !ks_mobs.is_empty() {
+        let primary = pick_best_mob_ks(st, &ks_mobs, pick_rx, pick_ry)?;
+        return Some((primary, ks_mobs, true));
+    }
+    let primary = pick_lowest_hp_mob(st, mobs)?;
+    Some((primary, mobs.to_vec(), true))
+}
 
 /// Chuẩn hồi chiêu giống hệt Mod PC & C# UpSmProCombatHelper.ComputeSkillCooldownMs.
 pub fn compute_skill_cooldown_ms(tpl_id: i8, base_cd_ms: i32, pace_mode: &str) -> i64 {
@@ -544,5 +624,50 @@ mod tests {
         let list2 = [&m_far_solo, &m_cluster_a, &m_cluster_b, &m_cluster_c, &m_near];
         let picked2 = pick_best_mob(&st, &list2, 140, 100, true).unwrap();
         assert_eq!(picked2.mob_id, 5);
+    }
+
+    #[test]
+    fn ks_gold_hp_threshold_and_rival_gating_rules() {
+        assert!(is_mob_above_ks_threshold(1000, 1000, 50));
+        assert!(is_mob_above_ks_threshold(500, 1000, 50)); // == 50% vẫn đánh tiếp
+        assert!(!is_mob_above_ks_threshold(499, 1000, 50)); // < 50% bỏ qua
+        assert!(is_mob_above_ks_threshold(1, 1000, 0)); // 0 = tắt
+
+        let mut st = SessionState::default();
+        st.char_id = 123;
+        st.cx = 100;
+        st.cy = 360;
+        let m_low = MobState { mob_id: 1, template_id: 1, hp: 400, max_hp: 1000, x: 110, y: 360, x_first: 110, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
+        let m_half = MobState { mob_id: 2, template_id: 1, hp: 520, max_hp: 1000, x: 115, y: 360, x_first: 115, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
+        let m_fresh = MobState { mob_id: 3, template_id: 1, hp: 1000, max_hp: 1000, x: 130, y: 360, x_first: 130, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
+        let all = [&m_low, &m_half, &m_fresh];
+
+        // 1. Có đối thủ ĐỨNG NHÌN (rival_attack_until_ms = 0) -> KHÔNG kích KS, vẫn đánh bình thường
+        st.others.push(crate::state::OtherCharState {
+            char_id: 456, clan_id: -1, name: "Rival".into(), gender: 0, type_pk: 0, hp: 10_000, max_hp: 10_000, x: 200, y: 360, is_die: false,
+        });
+        let (p_afk, pool_afk, ks_afk) = select_combat_target(&st, &all, 100, 100, true, 50, 5000).unwrap();
+        assert!(!ks_afk);
+        assert_eq!(pool_afk.len(), 3);
+        assert!(matches!(p_afk.mob_id, 1 | 2)); // normal prefers injured mob in range
+
+        // 2. Đối thủ vừa đánh quái (cmd=54) -> kích KS: bỏ m_low (<50%), ưu tiên m_fresh (100%) trước m_half (52%)
+        assert!(!st.is_rival_attacker(123));
+        assert!(!st.is_rival_attacker(-123));
+        assert!(st.is_rival_attacker(456));
+        assert!(st.is_rival_attacker(-456));
+        st.rival_attack_until_ms = 5000 + RIVAL_ATTACK_WINDOW_MS;
+        let (p_ks, pool_ks, ks_on) = select_combat_target(&st, &all, 100, 100, true, 50, 6000).unwrap();
+        assert!(ks_on);
+        assert_eq!(pool_ks.len(), 2);
+        assert!(!pool_ks.iter().any(|m| m.mob_id == 1));
+        assert_eq!(p_ks.mob_id, 3);
+
+        // 3. Toàn bộ quái đã < 50% -> fallback dứt điểm con ít máu nhất chống đứng chờ
+        let m_low2 = MobState { mob_id: 4, template_id: 1, hp: 200, max_hp: 1000, x: 200, y: 360, x_first: 200, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
+        let only_low = [&m_low, &m_low2];
+        let (p_fb, _, ks_fb) = select_combat_target(&st, &only_low, 100, 100, true, 50, 6000).unwrap();
+        assert!(ks_fb);
+        assert_eq!(p_fb.mob_id, 4);
     }
 }

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use crate::proto::codec::{Packet, Reader};
 use crate::proto::tx;
 use crate::state::*;
-use crate::world::shared::SharedWorld;
+use crate::world::shared::{is_air_map, SharedWorld};
 
 pub fn handle_map_info(
     rd: &mut Reader<'_>,
@@ -28,6 +28,7 @@ pub fn handle_map_info(
     st.trade.pending_invite = None;
     st.magic_tree = MagicTreeState::default();
     st.others.clear();
+    st.rival_attack_until_ms = 0;
     st.items.clear();
     st.mobs.clear();
     st.npcs.clear();
@@ -175,6 +176,17 @@ pub fn parse_load_info_map(
     }
     st.phase = ScreenPhase::InWorld;
     replies.push(tx::finish_load_map());
+    // Bỏ qua hoạt ảnh hạ cánh tàu vũ trụ (cy <= 10): chốt chân xuống mặt đất ngay để chạy map/train tức thì.
+    if !is_air_map(st.map_id) && st.cy <= 10 {
+        if let Some(grid) = st.map_grid.as_ref() {
+            let land_y = grid.find_floor_y(&st.tile_types, st.cx, st.cy);
+            if land_y > st.cy {
+                st.cy = land_y;
+                st.cy_send = land_y;
+                replies.push(tx::char_move(false, st.cx, Some(land_y)));
+            }
+        }
+    }
     Ok(())
 }
 

@@ -415,6 +415,35 @@ func (a *App) handleHotAction(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "updated": n})
 		return
+	case "spread_maps":
+		var ids []string
+		if rawIDs, ok := req.Params["ids"].([]interface{}); ok {
+			for _, it := range rawIDs {
+				if s, ok2 := it.(string); ok2 && strings.TrimSpace(s) != "" {
+					ids = append(ids, s)
+				}
+			}
+		}
+		var mapIDs []int
+		if rawMaps, ok := req.Params["map_ids"].([]interface{}); ok {
+			for _, it := range rawMaps {
+				if v, ok2 := it.(float64); ok2 {
+					mapIDs = append(mapIDs, int(v))
+				}
+			}
+		}
+		resetCommon, _ := req.Params["reset_common"].(bool)
+		resetGoback := true
+		if v, ok := req.Params["reset_goback"].(bool); ok {
+			resetGoback = v
+		}
+		n, err := a.Manager.SpreadAccountMaps(ids, mapIDs, resetCommon, resetGoback)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "updated": n})
+		return
 	}
 
 	if req.AccountID == "" || req.AccountID == "all" {

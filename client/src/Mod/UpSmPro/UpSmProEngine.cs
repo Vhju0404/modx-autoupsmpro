@@ -46,6 +46,7 @@ namespace Mod.UpSmPro
         private long lastMaintReportAtMs;
         private long lastAntiAfkAtMs;
         private long lastAttackAtMs;
+        private long rivalAttackUntilMs;
         private long lastAttackMonoMs = -1L;
         private readonly Dictionary<int, long> lastSkillAttackMonoMs = new Dictionary<int, long>();
         private long lastHitConfirmAtMs;
@@ -99,6 +100,7 @@ namespace Mod.UpSmPro
             wrongZoneSinceAtMs = 0;
             pendingZoneSwitch = false;
             enteredTargetFarm = false;
+            rivalAttackUntilMs = 0;
             AutoTuner.ResetStats();
             Combo.Reset();
             ShopBag.ResetShopState();
@@ -125,6 +127,15 @@ namespace Mod.UpSmPro
             }
         }
 
+        public void OnOtherAttackMob(int attackerCharId)
+        {
+            Char me = GameOps.Me;
+            if (me == null) return;
+            Char other = GameScr.findCharInMap(attackerCharId);
+            if (UpSmProCombatHelper.IsRivalAttacker(attackerCharId, me.charID, other != null ? other.cTypePk : 0))
+                rivalAttackUntilMs = Environment.TickCount64 + UpSmProCombatHelper.RivalAttackWindowMs;
+        }
+
         public void OnShopReceived() => ShopBag.OnShopReceived();
         public void OnZoneListReceived(long nowMs)
         {
@@ -141,6 +152,7 @@ namespace Mod.UpSmPro
             wrongZoneSinceAtMs = 0;
             pendingZoneSwitch = false;
             lastAttackMobIds.Clear();
+            rivalAttackUntilMs = 0;
             lastZoneListMapId = -1;
             lastZoneListAtMs = 0;
             if (mapId >= 0 && mapId != 21 && mapId != 22 && mapId != 23)
@@ -555,7 +567,19 @@ namespace Mod.UpSmPro
             int pickRx = tdltBlink ? System.Math.Max(36, rx - 52) : rx;
             int pickRy = tdltBlink ? System.Math.Max(36, ry - 24) : ry;
 
-            Mob target = UpSmProCombatHelper.PickBestMob(me, mobs, pickRx, pickRy, tdltBlink);
+            bool ksActive = Config.KsSkipHpPct > 0 && nowMs <= rivalAttackUntilMs && UpSmProCombatHelper.HasOtherRivalUnitInMap(me);
+            List<Mob> attackPool = mobs;
+            Mob target;
+            if (ksActive)
+            {
+                List<Mob> ksMobs = UpSmProCombatHelper.FilterKsMobs(mobs, Config.KsSkipHpPct);
+                if (ksMobs.Count > 0) { attackPool = ksMobs; target = UpSmProCombatHelper.PickBestMobKs(me, ksMobs, pickRx, pickRy); }
+                else { target = UpSmProCombatHelper.PickLowestHpMob(me, mobs); }
+            }
+            else
+            {
+                target = UpSmProCombatHelper.PickBestMob(me, mobs, pickRx, pickRy, tdltBlink);
+            }
             if (target == null) return;
 
             // Dùng tọa độ gốc server (xFirst, yFirst) thay vì target.x đã trôi ngẫu nhiên theo RNG client
@@ -635,7 +659,7 @@ namespace Mod.UpSmPro
             {
                 sameMobMissCount = 0;
             }
-            if (UpSmProCombatHelper.FireFastAttack(me, skill, target, mobs, tdltStandStill, Config.FastAttackNoAnim, gameNowMs, lastAttackMobIds))
+            if (UpSmProCombatHelper.FireFastAttack(me, skill, target, attackPool, tdltStandStill, Config.FastAttackNoAnim, gameNowMs, lastAttackMobIds))
             {
                 lastTargetMobId = target.mobId;
                 lastAttackAtMs = nowMs;
@@ -643,7 +667,8 @@ namespace Mod.UpSmPro
                 lastSkillAttackMonoMs[skill.skillId] = monoNow;
                 Stats.SyncConfirmedHits(AutoTuner.ConfirmedHits);
                 string modeTag = tdltBlink ? "TĐLT Tàn sát" : (tdltActive ? "TĐLT Đứng im" : "Up Chay");
-                SetStatus("TrainCombat", $"{modeTag} · {skill.template?.name ?? "Đánh"} ({effCd}ms)");
+                string ksTag = ksActive ? $" · KS<{Config.KsSkipHpPct}%" : "";
+                SetStatus("TrainCombat", $"{modeTag}{ksTag} · {skill.template?.name ?? "Đánh"} ({effCd}ms)");
             }
         }
 

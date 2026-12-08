@@ -368,3 +368,51 @@ func (m *Manager) SpreadAccountZones(ids []string, startZone int, step int, rese
 	}
 	return updated, nil
 }
+
+// SpreadAccountMaps gán 1 map chung hoặc rải xoay vòng nhiều map (mỗi acc 1 map) cho danh sách acc.
+func (m *Manager) SpreadAccountMaps(ids []string, mapIDs []int, resetCommon bool, resetGoback bool) (int, error) {
+	validMaps := make([]int, 0, len(mapIDs))
+	for _, mid := range mapIDs {
+		if mid >= 0 && mid <= 250 {
+			validMaps = append(validMaps, mid)
+		}
+	}
+	if !resetCommon && len(validMaps) == 0 {
+		return 0, fmt.Errorf("hãy chọn ít nhất 1 map hợp lệ")
+	}
+	accs := m.store.GetAccounts()
+	idSet := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		idSet[id] = true
+	}
+	updated := 0
+	for i := range accs {
+		if len(idSet) > 0 && !idSet[accs[i].ID] {
+			continue
+		}
+		nextMap := -1
+		if !resetCommon {
+			nextMap = validMaps[updated%len(validMaps)]
+		}
+		changed := accs[i].FarmMapID != nextMap
+		accs[i].FarmMapID = nextMap
+		if resetGoback && (changed || resetCommon) {
+			accs[i].GobackMapID = -1
+			accs[i].GobackUseCoords = false
+		}
+		updated++
+	}
+	if err := m.store.SaveAccounts(accs); err != nil {
+		return 0, err
+	}
+	m.BroadcastConfigSync()
+	m.emitState()
+	if resetCommon {
+		m.addLog("INFO", "HỆ THỐNG", fmt.Sprintf("🗺 Đã trả %d acc về theo Map chung", updated))
+	} else if len(validMaps) == 1 {
+		m.addLog("INFO", "HỆ THỐNG", fmt.Sprintf("🗺 Đã gán Map %d cho %d acc", validMaps[0], updated))
+	} else {
+		m.addLog("INFO", "HỆ THỐNG", fmt.Sprintf("🗺 Đã rải %d map xoay vòng cho %d acc (%v)", len(validMaps), updated, validMaps))
+	}
+	return updated, nil
+}

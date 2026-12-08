@@ -12,9 +12,11 @@ namespace Mod.Core
     {
         public static readonly MapRouter Instance = new MapRouter();
         private const string LeaseName = "core.nav";
-        private const int StepTimeoutMs = 6000;
-        private const int MaxReplans = 3;
+        private const int StepTimeoutMs = 5500;
+        private const int MaxReplans = 4;
         private const int MaxMoveStepPx = 180;
+        private const long MapLoadSettleMs = 300L;
+        private const long MissingNpcFastFailMs = 950L;
 
         public readonly MapGraph Graph = new MapGraph(loadDefaultNroMaps: true);
         private readonly MapCapsule capsule = new MapCapsule();
@@ -27,7 +29,9 @@ namespace Mod.Core
         private int stepStalls;
         private int replanCount;
         private bool menuOpened;
+        private long menuOpenedAtMs;
         private int npcMenuStep;
+        private int dropNudgeDir;
         private bool setChangingMapByRouter;
         private long changingMapSetAtMs;
         private long engineLockSinceMs;
@@ -63,7 +67,7 @@ namespace Mod.Core
             if (GameOps.InGame && TileMap.mapID == goalMapId) { Cancel(); return true; }
             if (targetMapId == goalMapId && activeRoute != null && activeRoute.Count > 0) return true;
             targetMapId = goalMapId; activeRoute = null; stepIndex = 0; stepStalls = 0; replanCount = 0;
-            stepStartedAtMs = 0; menuOpened = false; npcMenuStep = 0; lastMapChangeReqMs = 0; mapChangeAttempts = 0;
+            stepStartedAtMs = 0; menuOpened = false; menuOpenedAtMs = 0; npcMenuStep = 0; dropNudgeDir = 0; lastMapChangeReqMs = 0; mapChangeAttempts = 0;
             portalProbeMode = 0; zoneResyncCountOnMap = 0; lastLoggedStallStep = -1; lastProgressAtMs = 0; rpProbedOnMap = false;
             capsule.Reset();
             return true;
@@ -72,7 +76,7 @@ namespace Mod.Core
         public void Cancel()
         {
             targetMapId = -1; activeRoute = null; stepIndex = 0; stepStalls = 0; replanCount = 0;
-            menuOpened = false; npcMenuStep = 0; lastMapChangeReqMs = 0; mapChangeAttempts = 0;
+            menuOpened = false; menuOpenedAtMs = 0; npcMenuStep = 0; dropNudgeDir = 0; lastMapChangeReqMs = 0; mapChangeAttempts = 0;
             portalProbeMode = 0; zoneResyncCountOnMap = 0; lastLoggedStallStep = -1; lastProgressAtMs = 0; rpProbedOnMap = false;
             capsule.Reset();
             ControlLease.Release(LeaseName);
@@ -110,7 +114,9 @@ namespace Mod.Core
             if (!IsBusy) return;
             stepStalls = 0;
             menuOpened = false;
+            menuOpenedAtMs = 0;
             npcMenuStep = 0;
+            dropNudgeDir = 0;
             stepStartedAtMs = Environment.TickCount64;
             lastProgressAtMs = stepStartedAtMs;
 
@@ -205,9 +211,11 @@ namespace Mod.Core
             }
 
             int walkRemain = (activeRoute != null && stepIndex < activeRoute.Count) ? (activeRoute.Count - stepIndex) : 0;
-            if (!Char.ischangingMap && (mapLoadedAtMs == 0 || nowMs - mapLoadedAtMs >= 600L))
+            int walkCost = MapCapsule.ComputeRouteCost(activeRoute, stepIndex);
+            bool npcMenuActive = menuOpened || (GameCanvas.menu != null && GameCanvas.menu.showMenu);
+            if (!Char.ischangingMap && (capsule.IsWaiting || !npcMenuActive) && (mapLoadedAtMs == 0 || nowMs - mapLoadedAtMs >= MapLoadSettleMs))
             {
-                CapsuleStepResult capRes = capsule.TryStep(TileMap.mapID, targetMapId, walkRemain, Graph, nowMs, out int capDst, taskId);
+                CapsuleStepResult capRes = capsule.TryStep(TileMap.mapID, targetMapId, walkRemain, Graph, nowMs, out int capDst, taskId, walkCost);
                 if (capRes == CapsuleStepResult.Waiting)
                 {
                     ModHost.HudStatus = $"Capsule -> Map {targetMapId}";
@@ -290,7 +298,12 @@ namespace Mod.Core
                 stepStalls++;
                 stepStartedAtMs = nowMs;
                 lastProgressAtMs = nowMs;
-                menuOpened = false; npcMenuStep = 0;
+                menuOpened = false; menuOpenedAtMs = 0; npcMenuStep = 0;
+                if (edge.Kind == EdgeKind.DropCoord)
+                {
+                    dropNudgeDir = dropNudgeDir == 0 ? 1 : (dropNudgeDir > 0 ? -dropNudgeDir : -dropNudgeDir + 1);
+                    if (System.Math.Abs(dropNudgeDir) > 3) dropNudgeDir = 0;
+                }
                 if (stepStalls == 1 && edge.Kind == EdgeKind.Portal && GameOps.Me != null)
                 {
                     portalProbeMode = (portalProbeMode + 1) % 3;
@@ -324,7 +337,7 @@ namespace Mod.Core
             if (edge.Kind == EdgeKind.Portal)
                 ExecutePortalStep(edge, nowMs);
             else if (edge.Kind == EdgeKind.NpcMenu)
-                ExecuteNpcStep(edge);
+                ExecuteNpcStep(edge, nowMs);
             else if (edge.Kind == EdgeKind.DropCoord)
                 ExecuteDropCoordStep(edge, nowMs);
         }
@@ -408,7 +421,27 @@ namespace Mod.Core
         }
 
         public static bool IsAtDropThreshold(int cx, int cy, int tx, int ty, int mapHeight, bool isAirMap)
-            => (isAirMap && mapHeight > 48 && cy >= mapHeight - 48) || (cx == tx && cy == ty);
+            => (isAirMap && mapHeight > 48 && cy >= mapHeight - 48 && System.Math.Abs(cx - tx) <= 96)
+               || (cx == tx && cy == ty);
+
+        private static bool IsTdltActiveForNav()
+        {
+            if (GameScr.canAutoPlay) return true;
+            if (Char.vItemTime != null)
+            {
+                for (int i = 0; i < Char.vItemTime.size(); i++)
+                    if (Char.vItemTime.elementAt(i) is ItemTime it && it.idIcon == 4387)
+                        return true;
+            }
+            return false;
+        }
+
+        private static bool FastNavMoveTo(int tx, int ty, bool snapFloor, int maxHopPx, long nowMs)
+        {
+            if (IsTdltActiveForNav() && !GameOps.IsTdltBlinkPaused(nowMs) && !GameOps.IsResetPointSettling(nowMs))
+                return GameOps.InstantBlinkTo(tx, ty, snapFloor);
+            return GameOps.TeleportTo(tx, ty, snapFloor, maxHopPx);
+        }
 
         /// <summary>
         /// Chuyển cảnh atomic trong đúng 1 slot ActionChannel.Move:
@@ -504,7 +537,7 @@ namespace Mod.Core
 
         private void TriggerMapChange(bool isOffline, long nowMs)
         {
-            if (lastMapChangeReqMs > 0 && nowMs - lastMapChangeReqMs < 900L) return;
+            if (lastMapChangeReqMs > 0 && nowMs - lastMapChangeReqMs < 850L) return;
             lastMapChangeReqMs = nowMs;
             mapChangeAttempts++;
             if (isOffline) Service.gI().getMapOffline();
@@ -516,8 +549,8 @@ namespace Mod.Core
         {
             Char me = GameOps.Me;
             if (me == null || Char.ischangingMap) return;
-            if (lastMapChangeReqMs > 0 && nowMs - lastMapChangeReqMs < 1100L) return;
-            if (mapLoadedAtMs > 0 && nowMs - mapLoadedAtMs < 600L) return;
+            if (lastMapChangeReqMs > 0 && nowMs - lastMapChangeReqMs < 850L) return;
+            if (mapLoadedAtMs > 0 && nowMs - mapLoadedAtMs < MapLoadSettleMs) return;
             Waypoint wp = MatchWaypoint(edge);
             if (wp == null) return;
             bool isTraining = TileMap.isTrainingMap();
@@ -535,43 +568,71 @@ namespace Mod.Core
             }
 
             bool inBox = IsInsideWaypoint(me.cx, me.cy, wp.minX, wp.minY, wp.maxX, wp.maxY, TileMap.mapID, isAir);
-            if (!inBox && lastPortalMoveAtMs > 0 && nowMs - lastPortalMoveAtMs < 165L)
+            if (!inBox && lastPortalMoveAtMs > 0 && nowMs - lastPortalMoveAtMs < 125L)
                 return;
-            bool nearPortal = System.Math.Abs(me.cx - tx) <= 140 && System.Math.Abs(me.cy - ty) <= 140;
-            int hopCap = (GameOps.ResetPointCountOnMap >= 2 || nearPortal) ? 48 : 96;
+            bool nearPortal = System.Math.Abs(me.cx - tx) <= 96 && System.Math.Abs(me.cy - ty) <= 96;
+            int hopCap = GameOps.ResetPointCountOnMap >= 2 ? 48 : ((GameOps.ResetPointCountOnMap >= 1 || nearPortal) ? 64 : 116);
             ExecuteAtomicTransition(
                 Char.ischangingMap,
                 inBox,
-                () => { lastPortalMoveAtMs = nowMs; return GameOps.TeleportTo(tx, ty, snapFloor: false, maxHopPx: hopCap); },
+                () => { lastPortalMoveAtMs = nowMs; return FastNavMoveTo(tx, ty, snapFloor: false, hopCap, nowMs); },
                 () => IsInsideWaypoint(me.cx, me.cy, wp.minX, wp.minY, wp.maxX, wp.maxY, TileMap.mapID, isAir),
                 () => ActionGate.TryPass(ActionChannel.Move),
                 ForceSendCharMove,
                 () => TriggerMapChange(wp.isOffline || isTraining, nowMs));
         }
 
+        private static void ForceSendDropAnchorAndMove()
+        {
+            Char me = GameOps.Me;
+            if (me == null) return;
+            int baseY = me.cy;
+            int bumpY = System.Math.Min(baseY + 1, System.Math.Max(24, TileMap.pxh - 1));
+            me.cxSend = me.cx - 1;
+            Service.gI().charMove();
+            if (bumpY != baseY)
+            {
+                me.cy = bumpY;
+                Service.gI().charMove();
+                me.cy = baseY;
+                Service.gI().charMove();
+            }
+        }
+
         private void ExecuteDropCoordStep(RouteEdge edge, long nowMs)
         {
             Char me = GameOps.Me;
             if (me == null || Char.ischangingMap) return;
-            if (mapLoadedAtMs > 0 && nowMs - mapLoadedAtMs < 600L) return;
+            if (mapLoadedAtMs > 0 && nowMs - mapLoadedAtMs < MapLoadSettleMs) return;
+            if (lastMapChangeReqMs > 0 && nowMs - lastMapChangeReqMs < 850L) return;
 
             bool isAir = TileMap.isInAirMap();
-            (int tx, int ty) = ComputeDropTarget(edge.TargetX, edge.TargetY, TileMap.pxw, TileMap.pxh, isAir);
-            if (tx < 0 || ty < 0) return;
+            if (isAir && me.cTypePk != 0 && stepStartedAtMs > 0 && nowMs - stepStartedAtMs < 2200L)
+                return;
+
+            (int baseTx, int ty) = ComputeDropTarget(edge.TargetX, edge.TargetY, TileMap.pxw, TileMap.pxh, isAir);
+            if (baseTx < 0 || ty < 0) return;
+            int tx = System.Math.Clamp(baseTx + dropNudgeDir * 28, 24, System.Math.Max(24, TileMap.pxw - 24));
+            // Trên Tháp Karin / Thần Điện (map trên không): né trụ giữa sang ngang trước khi lao thẳng xuống đáy
+            int moveTy = (isAir && System.Math.Abs(me.cx - tx) > 64 && me.cy < 360) ? System.Math.Min(me.cy, 240) : ty;
 
             bool reachedDrop = IsAtDropThreshold(me.cx, me.cy, tx, ty, TileMap.pxh, isAir);
+            if (!reachedDrop && lastPortalMoveAtMs > 0 && nowMs - lastPortalMoveAtMs < 125L)
+                return;
+            int dropHop = GameOps.ResetPointCountOnMap >= 1 ? 48 : 84;
             ExecuteAtomicTransition(
                 Char.ischangingMap,
                 reachedDrop,
-                () => GameOps.TeleportTo(tx, ty, snapFloor: false),
+                () => { lastPortalMoveAtMs = nowMs; return FastNavMoveTo(tx, moveTy, snapFloor: false, dropHop, nowMs); },
                 () => IsAtDropThreshold(me.cx, me.cy, tx, ty, TileMap.pxh, isAir),
                 () => ActionGate.TryPass(ActionChannel.Move),
-                ForceSendCharMove,
-                () => TriggerMapChange(isOffline: false, nowMs));
+                () => { },
+                () => { ForceSendDropAnchorAndMove(); TriggerMapChange(isOffline: false, nowMs); });
         }
 
-        private void ExecuteNpcStep(RouteEdge edge)
+        private void ExecuteNpcStep(RouteEdge edge, long nowMs)
         {
+            if (mapLoadedAtMs > 0 && nowMs - mapLoadedAtMs < MapLoadSettleMs) return;
             if (GameCanvas.menu != null && GameCanvas.menu.showMenu)
             {
                 bool picked = edge.MenuHints != null && edge.MenuHints.Length > 0
@@ -580,20 +641,65 @@ namespace Mod.Core
                 {
                     MyVector items = GameCanvas.menu.menuItems;
                     if (items != null && items.size() == 1 && ModConfig.Fold(GameOps.GetCommandText(items.elementAt(0) as Command)) == "ok")
-                    { GameOps.SelectMenuIndex(0); menuOpened = false; return; }
+                    { GameOps.SelectMenuIndex(0); menuOpened = false; menuOpenedAtMs = 0; return; }
                     int fb = edge.GetFallbackMenuIndex(npcMenuStep);
                     if (items != null && fb >= 0 && fb < items.size()) picked = GameOps.SelectMenuIndex(fb);
-                    else { GameOps.CloseMenu(); menuOpened = false; return; }
+                    else { GameOps.CloseMenu(); menuOpened = false; menuOpenedAtMs = 0; return; }
                 }
-                if (picked) npcMenuStep++;
+                if (picked) { npcMenuStep++; menuOpenedAtMs = nowMs; }
                 return;
+            }
+            if (menuOpened && menuOpenedAtMs > 0 && nowMs - menuOpenedAtMs >= 1600L)
+            {
+                menuOpened = false;
+                menuOpenedAtMs = 0;
             }
             if (!menuOpened)
             {
                 Npc npc = GameOps.FindNpc(edge.NpcId);
-                if (npc != null && GameOps.ApproachAndOpenNpc(npc))
+                if (npc == null)
+                {
+                    // NPC động không xuất hiện ở map hiện tại (vd Calick 38 trên 27/28/29) -> phạt cạnh ngay sau 950ms để đổi map kế tiếp!
+                    if (mapLoadedAtMs > 0 && nowMs - mapLoadedAtMs >= MissingNpcFastFailMs)
+                    {
+                        ModIpc.Log($"NAV_NPC_MISSING map={TileMap.mapID}->{edge.ToMap} npc={edge.NpcId} -> phat canh 45s");
+                        Graph.PenalizeEdge(edge.FromMap, edge.ToMap, nowMs, 45000);
+                        activeRoute = null;
+                        stepIndex = 0;
+                        stepStalls = 0;
+                        replanCount++;
+                        if (replanCount > MaxReplans)
+                        {
+                            int failedGoal = targetMapId;
+                            lastNavFailAtMs = nowMs;
+                            lastNavFailGoal = failedGoal;
+                            Cancel();
+                            ModIpc.EmitSignal("NAV_STUCK", $"{TileMap.mapID}->{failedGoal}");
+                        }
+                    }
+                    return;
+                }
+                Char me = GameOps.Me;
+                bool isAir = TileMap.isInAirMap();
+                if (me != null && (System.Math.Abs(me.cx - npc.cx) + System.Math.Abs(me.cy - npc.cy)) > 60)
+                {
+                    if (lastPortalMoveAtMs == 0 || nowMs - lastPortalMoveAtMs >= 125L)
+                    {
+                        lastPortalMoveAtMs = nowMs;
+                        int hop = GameOps.ResetPointCountOnMap >= 2 ? 48 : 116;
+                        FastNavMoveTo(npc.cx, npc.cy, snapFloor: !isAir, hop, nowMs);
+                    }
+                    return;
+                }
+                if (isAir && me != null)
+                {
+                    me.cvy = 0;
+                    GameOps.SuspendPhysicsFor(850L, nowMs);
+                }
+                if (GameOps.ApproachAndOpenNpc(npc))
                 {
                     menuOpened = true;
+                    menuOpenedAtMs = nowMs;
                     npcMenuStep = 0;
                 }
             }

@@ -1,28 +1,39 @@
-# MOD X · H TEAM — Tool Up Vàng & Up Sức Mạnh Pro v2.5.2
+# MOD X · H TEAM — Tool Up Vàng & Up Sức Mạnh Pro v2.5.3
 
-Công cụ **Up Vàng & Up Sức Mạnh** đa tài khoản chuẩn TeaMobi NRO v2.5.0, kiến trúc 3 tầng sạch nguồn 100% (0 Unity · 0 Keylog · Miễn phí mã nguồn mở):
+Bộ máy **Up Vàng · KS Vàng · Up Sức Mạnh** đa tài khoản chuẩn TeaMobi NRO v2.5.0, kiến trúc 3 tầng sạch nguồn 100% (**0 Unity · 0 Keylog · Mã nguồn mở · Chạy thẳng Win 7 / Win Server 2012+ / Win 10 / 11**):
 - **Web QLTK (Go, cổng `:20309`)**: Quản lý dàn acc tập trung, đủ **21 Cụm Server TeaMobi** (`SV1–15`, `Super 1–3`, `VIP 2`, `U1`, `Naga`) + thêm Server tùy chỉnh, mật khẩu & API Key mã hóa `AES-256-GCM` cục bộ, truyền tham số kín qua `--stdin-launch`, Socket Hub `:20308`.
 - **Client Game Hiện (`.NET 10 Win32`, `game/NroClient250.exe`)**: Siêu nhẹ (~13 MB RAM/tab, 0 Unity), hỗ trợ `MapOnly / Lite / Full / Blackout`, co giãn cửa sổ `120×90 → 1600×1000`, đánh mượt xóa hoạt ảnh chuẩn Mod PC.
-- **Động Cơ Chạy Ẩn (`Rust Win32 IOCP`, `game/nro-swarm.exe`)**: Treo hàng chục tới hàng trăm acc ẩn chỉ ~1 MB RAM/acc (0% GPU), đồng bộ 1-1 với client hiện và **chuyển nóng 1-click** giữa `👁 Hiện tab` ⇄ `👻 Ẩn tab`.
+- **Động Cơ Chạy Ẩn (`Rust 1.77.2 Win32 IOCP`, `game/nro-swarm.exe`)**: Thuần `msvcrt.dll` không phụ thuộc Win10/11 API, treo hàng chục tới hàng trăm acc ẩn chỉ ~1 MB RAM/acc (0% GPU) trên cả **VPS Windows Server 2012 / 2012 R2**, đồng bộ 1-1 với client hiện và **chuyển nóng 1-click** giữa `👁 Hiện tab` ⇄ `👻 Ẩn tab`.
 
-## Tính Năng Nổi Bật (v2.5.2)
-1. **AIMD Auto-Tuner Nhịp Đánh Sát Trần Server (`~93–95%` Acc · `~122–124 đòn/phút`)**: Tự đo ACK sát thương thật từ server TeaMobi (`-9` / `-12` / `45`) để siết tốc độ đánh sát ngưỡng server chấp nhận cho **cả 3 hành tinh (Trái Đất / Namek / Xayda)**, giữ mốc đã học qua đổi khu; kèm sẵn chế độ `Chuẩn Mod PC` (`≥415ms`) và `Turbo` (`≥390ms`).
-2. **Cơ Chế Ẩn Namek Bất Tử (`#7 Trị Thương` 2 Pha) & Auto Hợp Thể Bông Tai Porata (`454 / 921 / 1884`)**: Acc Namek tự hồi HP/KI bất tử; hỗ trợ tự hợp thể Bông Tai Porata (ưu tiên C3 → C2 → C1) khi mới login/relog hoặc khi game tự tách giữa chừng, đồng bộ cờ thật `isNhapThe` + `cmd=125` chống bấm đúp tách ngược.
-3. **TĐLT Blink 0 Hoạt Ảnh, Xoay Đa Skill 27 Chiêu & Tách Khu Thông Minh**: Xóa hoạt ảnh `skillPaint`, lọc Quái Bay/Đất/Cả 2, vá triệt để **Tự tách khu liên acc** cả 3 tầng Go + Rust + C#, bổ sung **chọn nhanh Map/Khu từng acc ngay Tab 1** & nút **🔀 Chia Khu Đều** 1 chạm.
-4. **Up Vàng, Vứt Item & Dùng Item Theo ID Chuẩn v250**: Hút Vàng / Ngọc / SKH / Đồ sao, cất Rương nhà, bán rác trắng (`<N sao, ko SKH`), **Tự vứt item theo ID** ngay tại bãi (`cmd=-43` 2 bước, khóa cứng bảo vệ SKH / đồ sao / Thỏi Vàng / TĐLT / Porata / Capsule / Đậu), **Tự dùng item theo ID** tự nhận icon buff `ItemTime` (retry 15s nếu hụt gói) + chu kỳ dự phòng, tự mua **Thỏi Vàng (`457`)**, mua Bùa BHM & cộng Tiềm Năng (`100/10/1`).
-5. **Tự Tắt Acc Sau `N` Giờ Trong Ngày (Chuẩn 8h NRO · Reset Sau Bảo Trì `03:30–04:00`)**: Lưu bền thời gian online thực tế từng acc (`daily_runtime.json`, relog hay tắt mở QLTK không mất giờ), tự bắt thông báo bảo trì hệ thống trong game để reset sau khi server mở lại, mặc định fallback reset `04:00`.
-6. **Thống Kê Live, Auto Captcha & FlashProxy Xoay 0s**: Đo `SM/h`, `Vàng/h`, `ETA`, Radar né Boss/PK liên acc, Telegram, Captcha `antibug.online`, Proxy Fail-Closed 0s cooldown.
+> 🎬 **Xem Video Thực Chiến v2.5.3 (KS Vàng & Up Siêu Tốc)**: [Xem trực tiếp trên antibug.online](https://antibug.online) hoặc [Tải MP4 từ GitHub Release v2.5.3](https://github.com/Vhju0404/modx-autoupsmpro/releases/download/v2.5.3/ModX_AutoUpSMPro_v253_Demo.mp4)
+
+## Điểm Đột Phá Mới Trên v2.5.3
+1. **🏆 KS Vàng Thông Minh Theo `% HP` Quái (Chỉ Bật Khi Có Đối Thủ Đang Pem)**:
+   - Tự phát hiện người chơi khác trong khu đánh quái qua gói thật `cmd=54/-4/-45` (bỏ qua chính mình, đệ tử nhà & Boss; đối thủ rời khu tắt KS ngay lập tức).
+   - Khi có đối thủ tranh bãi: tự động **bỏ qua quái còn `< X% HP`** (mặc định `0%` = Tắt; bật `50%` trên bãi đông), ưu tiên chốt mục tiêu **máu đầy nhất** trước để ăn trọn vàng (cả đánh đơn lẫn AoE), kèm chốt chống đứng im nếu cả khu đều đã tụt máu.
+   - Thực chiến Hang Khỉ Đen K12 có đối thủ tranh bãi: **`362–406ms` · `87.5–100% Acc` · `74–77 quái/phút` · `~14.8M vàng/giờ`**.
+2. **🚀 Điều Hướng 127 Map Full + Bỏ Tàu Vũ Trụ 0 Ngọc + Tối Ưu Capsule**:
+   - Phủ kín đồ thị 127 map (Trái Đất, Namek, Xayda, Tương Lai, Cold, Ngục Tù, Hành Tinh Thực Vật...), tự chọn đường Capsule ngắn nhất về thẳng bãi up.
+   - Bỏ qua hoàn toàn màn bay tàu vũ trụ **0 tốn ngọc** (an toàn tuyệt đối, không skip nhầm trên bản đồ không gian).
+   - Cố định cơ chế chống treo `LoadingMap` & phục hồi khu mượt khi chuyển map liên tục.
+3. **🗺 Tên Map Rõ Ràng Tiếng Việt + Nút `Gán / Rải Map` Mỗi Acc 1 Bãi + `Che Tên` Kín**:
+   - Tìm kiếm Map bằng tiếng Việt có/không dấu ngay trong danh sách thả xuống (`Hang Khỉ Đen (M83)`, `Ngục Tù (M155)`...), không còn nhớ mã số.
+   - Nút **🗺 Gán / Rải Map** 2 chế độ: **Gán chung 1 Map** hoặc **Rải đều mỗi acc 1 Map** theo danh sách bãi tùy chọn (có xem trước trước khi áp dụng), hỗ trợ nhập nhanh `user|pass|sv|khu|mapId` và bảo toàn chế độ **🔒 Che tên** ở mọi modal.
+4. **🛡 BossRadar Lọc Chuẩn NPC Không Gây Sát Thương**:
+   - Né tức thì Boss thật & người bật cờ PK, nhưng **không bao giờ né nhầm** các thực thể vô hại (`Ăn trộm`, `Xinbato`, `Ở dơ`, `Trọng tài`, `Ông già Noel`, `Thỏ ngọc`, `Lân con`, `Người tuyết`, `Bí ma`...) gây hụt sản lượng vàng/giờ.
+5. **⚡ Toàn Bộ Sức Mạnh Lõi Pro Kế Thừa Đầy Đủ**:
+   - **AIMD Auto-Tuner** siết nhịp đánh sát trần server cho cả 3 hành tinh (`Trái Đất / Namek / Xayda`), **Namek Bất Tử (`#7 Trị Thương` 2 pha)**, **Auto Hợp Thể Bông Tai Porata (`454/921/1884`)**, **TĐLT Blink 0 Hoạt Ảnh**, xoay **27 Skill**, **Tự vứt / dùng item theo ID**, **Tự bán rác trắng & mua Thỏi Vàng (`457`)**, **Hẹn giờ 8h/ngày chuẩn bảo trì**, **Captcha `antibug.online`** & **FlashProxy xoay 0s**.
 
 ## Build & Tự Kiểm Chứng Mã Nguồn
 ```bat
 build.bat
 ```
-Tự chạy bộ kiểm tra lõi:
+Chạy bộ kiểm tra 3 tầng (Go · Rust · C#):
 - `game\NroClient250.exe --selftest`
-- `go test -race ./...`
-- `cd swarm-rs && cargo test`
+- `go test -race -count=1 ./...`
+- `cd swarm-rs && cargo +1.77.2 test`
 
 ## Kênh Chính Thức MOD X · H TEAM
-- Tải bản đóng gói sẵn: https://antibug.online
-- Mã nguồn công khai: https://github.com/Vhju0404/modx-autoupsmpro
+- Tải bản đóng gói sẵn & xem Video thực chiến: https://antibug.online
+- Mã nguồn công khai & Release: https://github.com/Vhju0404/modx-autoupsmpro
 - Zalo Admin hỗ trợ / Proxy: `0961.916.167` (https://zalo.me/84961916167)

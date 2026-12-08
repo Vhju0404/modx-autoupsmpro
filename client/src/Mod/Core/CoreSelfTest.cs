@@ -277,6 +277,56 @@ namespace Mod.Core
             GameOps.ResetMapMoveCounters();
             check("Hoi quy CSKB Core: Capsule + TransportScr + tamkhoa + BFS vuong goc + SuspendPhysics",
                 capKame == 1 && landKame == 5 && disconnAndWaitOk && cliffOk && physOk && !hop96.arrived && hop96.nx == 732 && hop96.ny == 240);
+
+            // 21. Xoa tau vu tru (Teleport.SkipSpaceship + TransportScr.ShouldFinishTransport 0-gem) + Karin pillar drop + All-Map reachability + Capsule beats spaceship
+            bool skipShipOk = Teleport.SkipSpaceship && TransportScr.FastFreeFinish
+                && !TransportScr.ShouldFinishTransport(0, 60, 66000, false, 100, 380)
+                && TransportScr.ShouldFinishTransport(0, 60, 76000, false, 100, 380)
+                && !TransportScr.ShouldFinishTransport(0, 0, 10000, false, 0, 380)
+                && TransportScr.ShouldFinishTransport(0, 0, 16000, false, 0, 380)
+                && !TransportScr.ShouldFinishTransport(1, 5, 400, false, 10, 380)
+                && TransportScr.ShouldFinishTransport(1, 5, 650, false, 10, 380);
+            bool karinPillarOk = !MapRouter.IsAtDropThreshold(300, 696, 100, 696, 720, true)
+                && MapRouter.IsAtDropThreshold(120, 696, 100, 696, 720, true);
+            int[] allMaps = {
+                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+                24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 42, 43, 44,
+                45, 46, 47, 48, 50, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62,
+                63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 79, 80, 81, 82, 83,
+                84, 92, 93, 94, 96, 97, 98, 99, 100, 102, 103, 104, 105, 106, 107, 108, 109, 110,
+                111, 113, 122, 123, 124, 126, 127, 129, 131, 132, 133, 139, 140, 141, 142, 143,
+                147, 148, 149, 151, 152, 153, 154, 155, 156, 157, 158, 159, 165, 166, 173, 174, 175, 181
+            };
+            bool allReachable = true;
+            for (int i = 0; i < allMaps.Length; i++)
+                if (world.FindPath(21, allMaps[i], 1000, planet: 0, taskId: 35) == null) { allReachable = false; break; }
+            bool oneWayCliffOk = world.FindPath(39, 21, 1000, planet: 0)?.Count == 1
+                && world.FindPath(21, 39, 1000, planet: 0) == null
+                && world.FindPath(113, 52, 1000, planet: 0)?[0].NpcId == 22;
+            bool nrdExitOk = world.FindPath(85, 22, 1000, planet: 1)?.Count == 1
+                && world.FindPath(91, 23, 1000, planet: 2)?.Count == 1;
+            var walk24to19 = world.FindPath(24, 19, 1000, planet: 0, taskId: 35);
+            int cost24to19 = MapCapsule.ComputeRouteCost(walk24to19);
+            string[] capNames = new string[182];
+            capNames[26] = "Trạm tàu vũ trụ";
+            int capBeatShip = MapCapsule.SelectBestCapsuleIndex(
+                new[] { "Trạm tàu vũ trụ" }, new[] { "Xayda" }, capNames,
+                0, 24, 19, walk24to19.Count, world, 1000, out int landXd, taskId: 35, walkCost: cost24to19);
+            // 100 -> 102 trong Tương Lai tuyệt đối không nhảy Capsule thoát ra Trái Đất (27) để bay Calick 60s
+            capNames[27] = "Rừng Bamboo";
+            var walk100to102 = world.FindPath(100, 102, 1000, planet: 0, taskId: 35);
+            int capStayFuture = MapCapsule.SelectBestCapsuleIndex(
+                new[] { "Rừng Bamboo" }, new[] { "Trái đất" }, capNames,
+                0, 100, 102, walk100to102.Count, world, 1000, out _, taskId: 35, walkCost: MapCapsule.ComputeRouteCost(walk100to102));
+            int dropAnchorCount = 0;
+            MapRouter.ExecuteAtomicTransition(
+                false, true, () => true, () => true, () => true,
+                () => { }, () => { dropAnchorCount++; });
+            var edge153To156 = world.FindPath(153, 156, 1000, planet: 0, taskId: 35);
+            bool safeClan156 = edge153To156 != null && edge153To156.Count == 1 && edge153To156[0].FallbackMenuIndex == -1;
+            check("Xoa tau vu tru (0-gem) + Karin pillar + All-Map (127 map) + 113->52 NPC22 + Capsule vuot tau",
+                skipShipOk && karinPillarOk && allReachable && oneWayCliffOk && nrdExitOk
+                && capBeatShip == 0 && landXd == 26 && capStayFuture == -1 && dropAnchorCount == 1 && safeClan156);
         }
     }
 }

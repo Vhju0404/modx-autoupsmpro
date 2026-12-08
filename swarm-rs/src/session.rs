@@ -72,6 +72,7 @@ pub async fn run_farm_session(
         }
 
         let login_started = Instant::now();
+        let mut loading_map_since: Option<Instant> = None;
         let mut last_tick = Instant::now();
         let mut last_tele = Instant::now();
         let mut last_map = u16::MAX;
@@ -93,14 +94,30 @@ pub async fn run_farm_session(
 
             let now_ms = started.elapsed().as_millis() as i64;
 
-            // Watchdog chống treo Connecting vô hạn nếu server im lặng sau khi gửi login
-            if !st.in_world() && login_started.elapsed() >= Duration::from_secs(20) {
-                fsm.fsm_state = "Reconnect".into();
-                fsm.status_text = "Quá thời gian vào game — kết nối lại".into();
-                if let Some(h) = hub.as_ref() {
-                    h.send_telemetry(&st, &fsm, &world, now_ms);
+            // Watchdog chống treo Connecting lúc đăng nhập (chỉ áp dụng khi CHƯA vào game;
+            // khi đã vào game và đang chờ tải template map mới thì đo riêng 15s để không đá nhầm kết nối khỏe).
+            if !st.has_entered_world() {
+                loading_map_since = None;
+                if login_started.elapsed() >= Duration::from_secs(20) {
+                    fsm.fsm_state = "Reconnect".into();
+                    fsm.status_text = "Quá thời gian vào game — kết nối lại".into();
+                    if let Some(h) = hub.as_ref() {
+                        h.send_telemetry(&st, &fsm, &world, now_ms);
+                    }
+                    break;
                 }
-                break;
+            } else if st.is_loading_map {
+                let since = *loading_map_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= Duration::from_secs(15) {
+                    fsm.fsm_state = "Reconnect".into();
+                    fsm.status_text = "Kẹt tải bản đồ quá 15s — kết nối lại".into();
+                    if let Some(h) = hub.as_ref() {
+                        h.send_telemetry(&st, &fsm, &world, now_ms);
+                    }
+                    break;
+                }
+            } else {
+                loading_map_since = None;
             }
 
             // Khi đã vào map: nhận gói 6ms / tick 8ms để giảm trễ lượng tử nhịp đánh; lúc đăng nhập giữ nhẹ 35ms/50ms
@@ -130,7 +147,7 @@ pub async fn run_farm_session(
                             fatal_err = Some(dlg);
                             break;
                         }
-                        if !st.in_world()
+                        if !st.has_entered_world()
                             && (f.contains("vuilongdoi")
                                 || f.contains("vuilongcho")
                                 || f.contains("dangdangnhap")

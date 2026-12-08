@@ -13,10 +13,10 @@ if errorlevel 1 (popd & exit /b 1)
 copy /y dist\NroClient250.exe ..\game\NroClient250.exe >nul
 popd
 
-echo [2/3] Build Rust IOCP Multi-Session Engine (game\nro-swarm.exe)...
+echo [2/3] Build Rust IOCP Multi-Session Engine (game\nro-swarm.exe - Win2012+ msvcrt)...
 pushd swarm-rs
-set "RUSTFLAGS=--remap-path-prefix=%USERPROFILE%=/u --remap-path-prefix=%CD%=/src"
-cargo build --release
+set "RUSTFLAGS=-C link-self-contained=yes --remap-path-prefix=%USERPROFILE%=/u --remap-path-prefix=%CD%=/src"
+cargo +1.77.2 build --release
 if errorlevel 1 (popd & exit /b 1)
 copy /y target\release\nro-swarm.exe ..\game\nro-swarm.exe >nul
 popd

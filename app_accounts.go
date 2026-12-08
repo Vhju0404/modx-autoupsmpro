@@ -48,7 +48,7 @@ func (a *App) handleImportAccounts(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Text          string `json:"text"`
 		DefaultServer string `json:"default_server"`
-		DefaultMapID  int    `json:"default_map_id"`
+		DefaultMapID  *int   `json:"default_map_id"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "JSON không hợp lệ")
@@ -57,10 +57,11 @@ func (a *App) handleImportAccounts(w http.ResponseWriter, r *http.Request) {
 	if req.DefaultServer == "" {
 		req.DefaultServer = "sv1"
 	}
-	if req.DefaultMapID == 0 {
-		req.DefaultMapID = -1
+	defMapID := -1
+	if req.DefaultMapID != nil && *req.DefaultMapID >= -1 && *req.DefaultMapID <= 250 {
+		defMapID = *req.DefaultMapID
 	}
-	added, updated, err := a.Store.ImportAccountsText(req.Text, req.DefaultServer, req.DefaultMapID)
+	added, updated, err := a.Store.ImportAccountsText(req.Text, req.DefaultServer, defMapID)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return

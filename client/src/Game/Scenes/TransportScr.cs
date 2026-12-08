@@ -36,6 +36,30 @@ public class TransportScr : mScreen, IActionListener
 
 	private int currSpeed;
 
+	private long startedAtMs;
+
+	public static bool FastFreeFinish = true;
+
+	public static bool ShouldFinishTransport(sbyte type, short maxTime, long elapsedMs, bool isSpeed, int currSpeed, int screenW)
+	{
+		if (isSpeed)
+			return currSpeed >= screenW / 2 + 30;
+		if (FastFreeFinish)
+		{
+			if (type == 0)
+			{
+				// TeaMobi tự chuyển map miễn phí sau ~maxTime+5s (đo thực tế 65.35s cho maxTime=60).
+				// Không bao giờ gửi cmd=-105 sớm cho type==0 (sẽ trừ 1 ngọc); chỉ fallback ở maxTime+15s cho server phụ.
+				long waitMs = maxTime > 0 ? (long)maxTime * 1000L + 15000L : 15000L;
+				if (elapsedMs >= waitMs) return true;
+				return false;
+			}
+			if (elapsedMs >= 600L)
+				return true;
+		}
+		return currSpeed >= screenW / 2 + 30;
+	}
+
 	public TransportScr()
 	{
 		posX = new int[n];
@@ -65,16 +89,20 @@ public class TransportScr : mScreen, IActionListener
 
 	public override void switchToMe()
 	{
-		if (ship == null)
+		if (!Teleport.SkipSpaceship)
 		{
-			ship = GameCanvas.loadImage("/mainImage/myTexture2dfutherShip.png");
-		}
-		if (taungam == null)
-		{
-			taungam = GameCanvas.loadImage("/mainImage/taungam.png");
+			if (ship == null)
+			{
+				ship = GameCanvas.loadImage("/mainImage/myTexture2dfutherShip.png");
+			}
+			if (taungam == null)
+			{
+				taungam = GameCanvas.loadImage("/mainImage/taungam.png");
+			}
 		}
 		isSpeed = false;
 		transNow = false;
+		startedAtMs = mSystem.currentTimeMillis();
 		if (Char.myCharz().checkLuong() > 0 && type == 0)
 		{
 			center = new Command(mResources.faster, this, 1, null);
@@ -89,6 +117,13 @@ public class TransportScr : mScreen, IActionListener
 
 	public override void paint(mGraphics g)
 	{
+		if (Teleport.SkipSpaceship)
+		{
+			g.setColor(0);
+			g.fillRect(0, 0, GameCanvas.w, GameCanvas.h);
+			base.paint(g);
+			return;
+		}
 		g.setColor((type != 0) ? 3056895 : 0);
 		g.fillRect(0, 0, GameCanvas.w, GameCanvas.h);
 		for (int i = 0; i < n; i++)
@@ -96,11 +131,11 @@ public class TransportScr : mScreen, IActionListener
 			g.setColor((type != 0) ? 11140863 : 14802654);
 			g.fillRect(posX[i], posY[i], 10, 2);
 		}
-		if (type == 0)
+		if (type == 0 && ship != null)
 		{
 			g.drawRegion(ship, 0, 0, 72, 95, 7, cmx + currSpeed, GameCanvas.h / 2, 3);
 		}
-		if (type == 1)
+		if (type == 1 && taungam != null)
 		{
 			g.drawRegion(taungam, 0, 0, 144, 79, 2, cmx + currSpeed, GameCanvas.h / 2, 3);
 		}
@@ -118,7 +153,7 @@ public class TransportScr : mScreen, IActionListener
 		{
 			if (!isSpeed)
 			{
-				currSpeed = GameCanvas.w / 2 * time / maxTime;
+				currSpeed = maxTime > 0 ? GameCanvas.w / 2 * time / maxTime : GameCanvas.w / 2 + 30;
 			}
 		}
 		else
@@ -126,36 +161,40 @@ public class TransportScr : mScreen, IActionListener
 			currSpeed += 2;
 		}
 		Controller.isStopReadMessage = false;
-		cmx = (((GameCanvas.w / 2 + cmx) / 2 + cmx) / 2 + cmx) / 2;
-		if (type == 1)
+		if (!Teleport.SkipSpaceship)
 		{
-			cmx = 0;
-		}
-		for (int i = 0; i < n; i++)
-		{
-			posX[i] -= speed / 2;
-			if (posX[i] < -20)
+			cmx = (((GameCanvas.w / 2 + cmx) / 2 + cmx) / 2 + cmx) / 2;
+			if (type == 1)
 			{
-				posX[i] = GameCanvas.w;
+				cmx = 0;
 			}
-		}
-		for (int j = 0; j < n; j++)
-		{
-			posX2[j] -= speed;
-			if (posX2[j] < -20)
+			for (int i = 0; i < n; i++)
 			{
-				posX2[j] = GameCanvas.w;
+				posX[i] -= speed / 2;
+				if (posX[i] < -20)
+				{
+					posX[i] = GameCanvas.w;
+				}
 			}
-		}
-		if (GameCanvas.gameTick % 3 == 0)
-		{
-			speed += ((!isSpeed) ? 1 : 2);
-		}
-		if (speed > ((!isSpeed) ? 25 : 80))
-		{
-			speed = ((!isSpeed) ? 25 : 80);
+			for (int j = 0; j < n; j++)
+			{
+				posX2[j] -= speed;
+				if (posX2[j] < -20)
+				{
+					posX2[j] = GameCanvas.w;
+				}
+			}
+			if (GameCanvas.gameTick % 3 == 0)
+			{
+				speed += ((!isSpeed) ? 1 : 2);
+			}
+			if (speed > ((!isSpeed) ? 25 : 80))
+			{
+				speed = ((!isSpeed) ? 25 : 80);
+			}
 		}
 		curr = mSystem.currentTimeMillis();
+		if (startedAtMs <= 0) startedAtMs = curr;
 		if (curr - last >= 1000)
 		{
 			time++;
@@ -165,7 +204,7 @@ public class TransportScr : mScreen, IActionListener
 		{
 			currSpeed += 3;
 		}
-		if (currSpeed >= GameCanvas.w / 2 + 30 && !transNow)
+		if (!transNow && ShouldFinishTransport(type, maxTime, curr - startedAtMs, isSpeed, currSpeed, GameCanvas.w))
 		{
 			transNow = true;
 			Service.gI().transportNow();

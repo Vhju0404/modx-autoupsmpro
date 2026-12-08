@@ -184,6 +184,38 @@ namespace Mod.UpSmPro
                 v252Cfg.AutoFusionPorata && v252Cfg.AutoDropItems && v252Cfg.DropItemIds.Contains(225)
                 && v252Cfg.AutoUseItems && v252Cfg.UseItemIds.Count == 2 && v252Cfg.UseItemIntervalSec == 300
                 && porataOk && dropGuardOk && manualSafe && maintStrict);
+
+            // 10. KS vàng theo % HP: strict <, ưu tiên 100% trước 55%, bỏ qua mình/đệ mình/Boss, nhận đối thủ + đệ đối thủ, anti-idle fallback
+            var ksCfg = new UpSmProConfig();
+            using (var doc4 = JsonDocument.Parse("{\"settings\":{\"ks_skip_hp_pct\":50}}"))
+                ksCfg.ApplyWrapper(doc4.RootElement);
+            bool ksThreshOk = UpSmProCombatHelper.IsMobAboveKsThreshold(1000, 1000, 50)
+                && UpSmProCombatHelper.IsMobAboveKsThreshold(500, 1000, 50)    // == 50% vẫn đánh tiếp!
+                && !UpSmProCombatHelper.IsMobAboveKsThreshold(499, 1000, 50)   // < 50% bỏ qua
+                && UpSmProCombatHelper.IsMobAboveKsThreshold(1, 1000, 0);      // 0 = tắt
+            bool rivalOk = !UpSmProCombatHelper.IsRivalAttacker(123, 123, 0)
+                && !UpSmProCombatHelper.IsRivalAttacker(-123, 123, 0)          // đệ mình
+                && !UpSmProCombatHelper.IsRivalAttacker(999, 123, 5)           // Boss
+                && UpSmProCombatHelper.IsRivalAttacker(456, 123, 0)            // đối thủ
+                && UpSmProCombatHelper.IsRivalAttacker(-456, 123, 0);          // đệ đối thủ
+            var fakeMe = new Char { cx = 100, cy = 360, charID = 123 };
+            var mLow = new Mob { mobId = 1, hp = 400, maxHp = 1000, x = 110, y = 360, xFirst = 110, yFirst = 360 };
+            var mHalf = new Mob { mobId = 2, hp = 520, maxHp = 1000, x = 115, y = 360, xFirst = 115, yFirst = 360 };
+            var mFresh = new Mob { mobId = 3, hp = 1000, maxHp = 1000, x = 130, y = 360, xFirst = 130, yFirst = 360 };
+            var allM = new List<Mob> { mLow, mHalf, mFresh };
+            var ksPool = UpSmProCombatHelper.FilterKsMobs(allM, 50);
+            Mob ksPick = UpSmProCombatHelper.PickBestMobKs(fakeMe, ksPool, 100, 100);
+            Mob fallbackPick = UpSmProCombatHelper.PickLowestHpMob(fakeMe, new List<Mob> { mLow, new Mob { mobId = 4, hp = 200, maxHp = 1000, x = 200, y = 360, xFirst = 200, yFirst = 360 } });
+            bool benignBossOk = UpSmProBossRadar.IsBenignTypePk5("Ăn trộm 13", 500_000)
+                && UpSmProBossRadar.IsBenignTypePk5("Xinbato", 500_000)
+                && UpSmProBossRadar.IsBenignTypePk5("Xin ba tô", 500_000)
+                && UpSmProBossRadar.IsBenignTypePk5("Ở dơ 2", 500_000)
+                && UpSmProBossRadar.IsBenignTypePk5("Event NPC", 500)
+                && !UpSmProBossRadar.IsBenignTypePk5("Fide đại ca", 5_000_000)
+                && !UpSmProBossRadar.IsBenignTypePk5("Kuku", 1_000_000);
+            check("UpSmPro KS vang %HP (strict <, uu tien 100% truoc 52%, loc doi thu/de, fallback het quai) + bo qua An Trom",
+                ksCfg.KsSkipHpPct == 50 && ksThreshOk && rivalOk && benignBossOk
+                && ksPool.Count == 2 && ksPick?.mobId == 3 && fallbackPick?.mobId == 4);
         }
     }
 }

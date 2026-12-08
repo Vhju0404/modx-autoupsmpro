@@ -178,3 +178,29 @@ func TestNormalizeDropUseItemIDsAndDailyResetTime(t *testing.T) {
 		t.Fatalf("unexpected normalized settings: interval=%d reset=%q fusion=%v", saved.UseItemIntervalSec, saved.DailyResetTime, saved.AutoFusionPorata)
 	}
 }
+
+func TestKsSkipHpPctAndImport5thColumnMapID(t *testing.T) {
+	st, err := New(t.TempDir())
+	if err != nil {
+		t.Fatalf("New store failed: %v", err)
+	}
+	cfg := st.GetSettings()
+	cfg.KsSkipHpPct = 50
+	saved, err := st.SaveSettings(cfg)
+	if err != nil || saved.KsSkipHpPct != 50 {
+		t.Fatalf("expected KsSkipHpPct=50, got %d err=%v", saved.KsSkipHpPct, err)
+	}
+	cfg.KsSkipHpPct = 150
+	saved, _ = st.SaveSettings(cfg)
+	if saved.KsSkipHpPct != 0 {
+		t.Fatalf("out-of-range KsSkipHpPct should reset to 0, got %d", saved.KsSkipHpPct)
+	}
+	added, updated, err := st.ImportAccountsText("u1|p1|super3||155\nu2|p2|super3||29\nu3|p3|super3", "super3", 0)
+	if err != nil || added != 3 || updated != 0 {
+		t.Fatalf("ImportAccountsText 5th col: added=%d updated=%d err=%v", added, updated, err)
+	}
+	accs := st.GetAccounts()
+	if accs[0].FarmMapID != 155 || accs[1].FarmMapID != 29 || accs[2].FarmMapID != 0 {
+		t.Fatalf("expected map IDs [155,29,0], got [%d,%d,%d]", accs[0].FarmMapID, accs[1].FarmMapID, accs[2].FarmMapID)
+	}
+}

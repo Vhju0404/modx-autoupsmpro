@@ -1,6 +1,79 @@
 public class Teleport
 {
 	public static MyVector vTeleport = new MyVector();
+	public static bool SkipSpaceship = true;
+
+	public static int FindLandingY(int x, int startY)
+	{
+		int y2 = startY;
+		for (int num = 0; num < 100; num++)
+		{
+			y2 += 12;
+			if (TileMap.tileTypeAt(x, y2, 2))
+			{
+				if (y2 % 24 != 0) y2 -= y2 % 24;
+				return y2;
+			}
+		}
+		int maxFloor = TileMap.pxh > 48 ? TileMap.pxh - 24 : 240;
+		return y2 > 24 ? System.Math.Min(y2, maxFloor) : maxFloor;
+	}
+
+	public static bool TrySkipDepart(int charId, sbyte shipType)
+	{
+		if (!SkipSpaceship) return false;
+		if (Char.myCharz().charID == charId)
+		{
+			GameScr.gI().center = null;
+			Controller.isStopReadMessage = false;
+			GameScr.lockTick = 0;
+			Char.myCharz().isTeleport = false;
+			Char.myCharz().isUsePlane = false;
+			if (shipType == 1 || shipType == 3) Char.ischangingMap = true;
+			if (shipType == 2) Char.myCharz().hide();
+		}
+		else
+		{
+			Char other = GameScr.findCharInMap(charId);
+			if (other != null)
+			{
+				if (shipType == 0 || shipType == 1 || shipType == 3)
+				{
+					GameScr.ReleaseDepartedChar(other);
+					GameScr.vCharInMap.removeElement(other);
+				}
+				if (shipType == 2) other.hide();
+			}
+		}
+		return true;
+	}
+
+	public static bool TrySkipOtherArrival(Char ch)
+	{
+		if (!SkipSpaceship || ch == null || TileMap.isInAirMap()) return false;
+		ch.cy = FindLandingY(ch.cx, ch.cy);
+		ch.isTeleport = false;
+		ch.isUsePlane = false;
+		ch.statusMe = 1;
+		return true;
+	}
+
+	public static bool TrySkipMyArrival()
+	{
+		if (!SkipSpaceship || TileMap.isInAirMap()) return false;
+		Char me = Char.myCharz();
+		int landY = FindLandingY(me.cx, me.cy);
+		me.cy = landY;
+		me.isTeleport = false;
+		me.isUsePlane = false;
+		me.statusMe = 1;
+		me.cvx = 0;
+		me.cvy = 0;
+		GameScr.info1.isUpdate = true;
+		GameScr.loadCamera(fullmScreen: false, me.cx, landY);
+		Service.gI().charMove();
+		return true;
+	}
 
 	public int x;
 

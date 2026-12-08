@@ -41,6 +41,7 @@ window.TAB_ACCOUNTS = {
           <button class="btn btn-sm btn-danger" onclick="TAB_ACCOUNTS.deleteSelected()">🗑 Xóa Chọn</button>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn btn-sm" onclick="MODALS.openBulkMapModal()" title="Gán 1 map chung hoặc rải mỗi acc 1 map theo tên rõ ràng">🗺 Gán / Rải Map</button>
           <button class="btn btn-sm" onclick="MODALS.openSpreadZonesModal()" title="Chia khu đều hoặc chuyển toàn bộ về tự tách khu">🔀 Chia Khu</button>
           <button class="btn btn-sm" onclick="API.hotAction('all','reset_daily_time').then(()=>FMT.toast('Đã reset đồng hồ giờ ngày toàn dàn!','success'))" title="Đặt lại đồng hồ online hôm nay về 0">⏱ Reset Giờ Ngày</button>
           <button class="btn btn-sm" onclick="API.hotAction('all','reset_stats').then(()=>FMT.toast('Đã reset đồng hồ đo toàn dàn!','success'))">↺ Reset Đo Hết</button>
@@ -55,15 +56,22 @@ window.TAB_ACCOUNTS = {
       const st = rt.stats || {};
       const running = rt.status === "running" || rt.status === "starting";
       const checked = APP_STATE.selectedIds.has(a.id) ? "checked" : "";
+      const effMap = a.farm_map_id >= 0 ? a.farm_map_id : settings.farm_map_id;
+      const effMapName = NRO_CATALOG.mapNameById(effMap);
       const mapLbl = rt.map_id >= 0
-        ? `M${rt.map_id} K${rt.zone_id} (${FMT.esc(rt.map_name || NRO_CATALOG.mapNameById(rt.map_id))})`
-        : `Mục tiêu M${a.farm_map_id >= 0 ? a.farm_map_id : settings.farm_map_id}`;
+        ? `<strong>${FMT.esc(rt.map_name || NRO_CATALOG.mapNameById(rt.map_id))}</strong> <span class="mono text-dim">(M${rt.map_id}·K${rt.zone_id})</span>`
+        : `<span class="text-dim">Mục tiêu:</span> <strong>${FMT.esc(effMapName)}</strong> <span class="mono text-dim">(${effMap})</span>`;
       const statusCls = running ? (rt.paused ? "badge-warn" : "badge-live") : (rt.status === "error" ? "badge-die" : "");
       const modeIcon = running ? (rt.running_mode === "headless" ? "👻" : "👁") : "•";
       const proxyText = rt.active_proxy || (a.proxy_mode === "flash" ? "⚡ Flash" : (a.proxy ? "Static" : "Mạng nhà"));
-      const gbInfo = a.goback_map_id >= 0 ? `M${a.goback_map_id} K${a.goback_zone_id}` : "Auto";
-      const effMap = a.farm_map_id >= 0 ? a.farm_map_id : settings.farm_map_id;
+      const gbInfo = a.goback_map_id >= 0
+        ? `${FMT.esc(NRO_CATALOG.mapNameById(a.goback_map_id))} (${a.goback_map_id}·K${a.goback_zone_id >= 0 ? a.goback_zone_id : "Auto"})`
+        : "Auto";
       const zoneTag = a.farm_zone_id >= 0 ? `🔒 K${a.farm_zone_id}` : (settings.farm_zone_id >= 0 ? `K${settings.farm_zone_id}` : "KAuto");
+      const mapBtnPrefix = a.farm_map_id >= 0 ? "📍" : "🗺";
+      const mapBtnTitle = a.farm_map_id >= 0
+        ? `Map riêng: ${effMapName} (${effMap}) — bấm để đổi nhanh`
+        : `Đang theo Map chung: ${effMapName} (${effMap}) — bấm để gán Map/Khu riêng`;
       const dailyLine = (rt.daily_limit_sec > 0 || rt.daily_online_sec > 0)
         ? `<div class="mono" style="font-size:10.5px;margin-top:2px;color:${rt.daily_limit_hit ? "var(--red)" : "var(--text-dim)"}">⏱ ${FMT.dur(rt.daily_online_sec || 0)}${rt.daily_limit_sec > 0 ? ` / ${FMT.dur(rt.daily_limit_sec)}` : ""}${rt.daily_off_at ? ` (tắt ~${rt.daily_off_at})` : ""}${rt.daily_limit_hit ? " · ĐỦ GIỜ" : ""}</div>`
         : "";
@@ -86,7 +94,7 @@ window.TAB_ACCOUNTS = {
           <td>
             <div style="font-size:11.5px;display:flex;align-items:center;gap:5px;flex-wrap:wrap">
               <span>${mapLbl}</span>
-              <button class="btn-xs" title="Chọn nhanh Map/Khu riêng cho acc này" onclick="TAB_ACCOUNTS.quickZone('${a.id}')">🗺 M${effMap}·${zoneTag}</button>
+              <button class="btn-xs" title="${FMT.esc(mapBtnTitle)}" onclick="TAB_ACCOUNTS.quickZone('${a.id}')">${mapBtnPrefix} ${FMT.esc(effMapName)} (${effMap}) · ${zoneTag}</button>
             </div>
             <div class="text-muted mono" style="font-size:10.5px">Goback: ${gbInfo} · ${rt.ram_mb || 0}MB</div>
           </td>
@@ -155,7 +163,7 @@ window.TAB_ACCOUNTS = {
   },
   quickZone(id) {
     const row = (APP_STATE.snapshot.accounts || []).find((r) => r.account.id === id);
-    if (row) MODALS.openAccountZoneModal(row.account);
+    if (row) MODALS.openAccountZoneModal(row.account, row.display_label);
   },
   async startOne(id, headless) {
     try { await API.startAccounts({ ids: [id], headless }); }

@@ -1375,6 +1375,10 @@ public class Controller : IMessageHandler
 				{
 					break;
 				}
+				if (Teleport.TrySkipDepart(num67, b29))
+				{
+					break;
+				}
 				if (Char.myCharz().charID == num67)
 				{
 					isStopReadMessage = true;
@@ -1401,7 +1405,7 @@ public class Controller : IMessageHandler
 						teleport.id = num67;
 						Teleport.addTeleport(teleport);
 					}
-					if (b29 == 2)
+					if (b29 == 2 && char5 != null)
 					{
 						char5.hide();
 					}
@@ -2096,6 +2100,7 @@ public class Controller : IMessageHandler
 				sbyte b48 = msg.reader().readByte();
 				int num123 = msg.reader().readInt();
 				short num124 = msg.reader().readShort();
+				if (b48 == 4 || b48 == 20 || b48 == 21) ModKit.ModHost.NotifyOtherAttackMob(num123);
 				Res.outz(">.SKILL_NOT_FOCUS      skillNotFocusID: " + num124 + " skill type= " + b48 + "   player use= " + num123);
 				if (b48 == 20)
 				{
@@ -3571,6 +3576,7 @@ public class Controller : IMessageHandler
 				{
 					return;
 				}
+				ModKit.ModHost.NotifyOtherAttackMob(@char.charID);
 				GameCanvas.debug("SA76v1", 2);
 				if ((TileMap.tileTypeAtPixel(@char.cx, @char.cy) & 2) == 2)
 				{
@@ -3647,6 +3653,7 @@ public class Controller : IMessageHandler
 				{
 					return;
 				}
+				ModKit.ModHost.NotifyOtherAttackMob(@char.charID);
 				int num16 = msg.reader().readUnsignedByte();
 				if ((TileMap.tileTypeAtPixel(@char.cx, @char.cy) & 2) == 2)
 				{
@@ -3950,7 +3957,7 @@ public class Controller : IMessageHandler
 				if (readCharInfo(char16, msg))
 				{
 					sbyte b73 = msg.reader().readByte();
-					if (char16.cy <= 10 && b73 != 0 && b73 != 2)
+					if (char16.cy <= 10 && b73 != 0 && b73 != 2 && !Teleport.TrySkipOtherArrival(char16))
 					{
 						Res.outz("nhân vật bay trên trời xuống x= " + char16.cx + " y= " + char16.cy);
 						Teleport teleport2 = new Teleport(char16.cx, char16.cy, char16.head, char16.cdir, 1, isMe: false, (b73 != 1) ? b73 : char16.cgender);
@@ -4734,7 +4741,7 @@ public class Controller : IMessageHandler
 		GameScr.gI().dMP = Char.myCharz().cMP;
 		Char.ischangingMap = false;
 		GameScr.gI().switchToMe();
-		if (Char.myCharz().cy <= 10 && teleport3 != 0 && teleport3 != 2)
+		if (Char.myCharz().cy <= 10 && teleport3 != 0 && teleport3 != 2 && !Teleport.TrySkipMyArrival())
 		{
 			Teleport p = new Teleport(Char.myCharz().cx, Char.myCharz().cy, Char.myCharz().head, Char.myCharz().cdir, 1, isMe: true, (teleport3 != 1) ? teleport3 : Char.myCharz().cgender);
 			Teleport.addTeleport(p);

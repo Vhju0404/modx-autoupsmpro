@@ -1,6 +1,34 @@
 use std::collections::HashMap;
 
 use crate::state::SessionState;
+use crate::text::fold_vi;
+
+/// Các NPC sự kiện có type_pk == 5 nhưng không gây sát thương (Ăn trộm, Xinbato, Ở dơ, Trọng tài, event NPC HP nhỏ).
+pub fn is_benign_type_pk5(name: &str, max_hp: i64) -> bool {
+    if max_hp > 0 && max_hp <= 5_000 {
+        return true;
+    }
+    let f = fold_vi(name);
+    if f.contains("antrom")
+        || f.contains("xinbato")
+        || f.contains("trongtai")
+        || f.contains("onggianoel")
+        || f.contains("lancon")
+        || f.contains("thongoc")
+        || f.contains("nguoituyet")
+    {
+        return true;
+    }
+    matches_exact_or_numbered(&f, "odo") || matches_exact_or_numbered(&f, "bima")
+}
+
+fn matches_exact_or_numbered(compact: &str, prefix: &str) -> bool {
+    if let Some(rest) = compact.strip_prefix(prefix) {
+        rest.is_empty() || rest.as_bytes()[0].is_ascii_digit()
+    } else {
+        false
+    }
+}
 
 #[derive(Default)]
 pub struct BossRadar {
@@ -53,7 +81,7 @@ impl BossRadar {
             if c.name.starts_with('$') || c.name.starts_with('#') || c.char_id == -st.char_id {
                 continue;
             }
-            if c.type_pk == 5 || c.type_pk == 3 {
+            if (c.type_pk == 5 && !is_benign_type_pk5(&c.name, c.max_hp)) || c.type_pk == 3 {
                 let lbl = if c.name.trim().is_empty() {
                     if c.type_pk == 5 { "Boss" } else { "PK" }.to_string()
                 } else {
@@ -106,6 +134,28 @@ mod tests {
         assert!(r.record_death(29, 3, 50_000));
         assert!(r.is_blacklisted(29, 3, 100_000));
         assert!(!r.is_blacklisted(29, 3, 700_000));
+        assert!(is_benign_type_pk5("Ăn trộm 13", 500_000));
+        assert!(is_benign_type_pk5("Xinbato", 500_000));
+        assert!(is_benign_type_pk5("Xin ba tô", 500_000));
+        assert!(is_benign_type_pk5("Ở dơ 2", 500_000));
+        assert!(is_benign_type_pk5("NPC sự kiện", 500));
+        assert!(!is_benign_type_pk5("Fide đại ca", 5_000_000));
+        let mut st = SessionState::default();
+        st.char_id = 1;
+        st.others.push(crate::state::OtherCharState {
+            char_id: 99, clan_id: -1, name: "Ăn trộm 13".into(), gender: 0, type_pk: 5,
+            hp: 5000, max_hp: 5000, x: 200, y: 300, is_die: false,
+        });
+        st.others.push(crate::state::OtherCharState {
+            char_id: 98, clan_id: -1, name: "Xinbato".into(), gender: 0, type_pk: 5,
+            hp: 50_000, max_hp: 50_000, x: 210, y: 300, is_die: false,
+        });
+        assert!(r.detect_hostile(&st).is_none());
+        st.others.push(crate::state::OtherCharState {
+            char_id: 100, clan_id: -1, name: "Fide đại ca".into(), gender: 0, type_pk: 5,
+            hp: 5_000_000, max_hp: 5_000_000, x: 250, y: 300, is_die: false,
+        });
+        assert_eq!(r.detect_hostile(&st).as_deref(), Some("Fide đại ca"));
     }
 
     #[test]

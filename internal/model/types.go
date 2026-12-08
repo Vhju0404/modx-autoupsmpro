@@ -138,6 +138,7 @@ type Settings struct {
 	MinMobHP        int64  `json:"min_mob_hp"`         // Lọc HP quái tối thiểu (0 = tắt)
 	MaxMobHP        int64  `json:"max_mob_hp"`         // Lọc HP quái tối đa (0 = tắt)
 	TargetMobName   string `json:"target_mob_name"`    // Lọc đánh theo tên quái (rỗng = mọi quái)
+	KsSkipHpPct     int    `json:"ks_skip_hp_pct"`     // KS vàng: bỏ qua quái dưới % HP khi có đối thủ đang đánh trong khu (0 = tắt)
 
 	// 2. Chế độ Train mượt & Combo 27 Skill
 	TrainMode          string  `json:"train_mode"`            // "tdlt" (dùng TĐLT) | "chay" (up chay không TĐLT)
@@ -253,6 +254,7 @@ func DefaultSettings() Settings {
 		MinMobHP:       0,
 		MaxMobHP:       0,
 		TargetMobName:  "",
+		KsSkipHpPct:    0,
 
 		TrainMode:        "tdlt",
 		TeleToMobTDLT:    true,

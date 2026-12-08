@@ -31,6 +31,7 @@ namespace Mod.UpSmPro
         public long MinMobHp;
         public long MaxMobHp;
         public string TargetMobName = "";
+        public int KsSkipHpPct;                      // 0 = tắt; 1..99 = bỏ qua quái < % HP khi có đối thủ đang đánh
         public HashSet<int> AvoidFarmZones = new HashSet<int>();
 
         // 2. Train mượt & Combo 27 Skill
@@ -175,6 +176,7 @@ namespace Mod.UpSmPro
             MinMobHp = System.Math.Max(0, GetLong(s, "min_mob_hp", MinMobHp));
             MaxMobHp = System.Math.Max(0, GetLong(s, "max_mob_hp", MaxMobHp));
             TargetMobName = GetStr(s, "target_mob_name", TargetMobName).Trim();
+            KsSkipHpPct = System.Math.Clamp(GetInt(s, "ks_skip_hp_pct", KsSkipHpPct), 0, 99);
 
             TrainMode = GetStr(s, "train_mode", TrainMode).Trim().ToLowerInvariant();
             if (TrainMode != "tdlt" && TrainMode != "chay") TrainMode = "tdlt";
