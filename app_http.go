@@ -69,7 +69,7 @@ func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"ok":          true,
 		"app":         "MOD X · H TEAM — Auto Up SM & Vàng Pro",
-		"version":     "2.5.3",
+		"version":     "2.5.4-beta",
 		"web_port":    a.WebPort(),
 		"socket_port": a.Store.GetSettings().SocketPort,
 		"time":        model.NowUnixMs(),

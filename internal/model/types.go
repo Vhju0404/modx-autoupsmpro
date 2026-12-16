@@ -5,6 +5,8 @@ import "time"
 const (
 	ItemIDGoldBar = 457  // Thỏi vàng (500M vàng)
 	ItemIDTDLT    = 521  // Tự động luyện tập (icon 4387)
+	ItemIDTDLT2   = 1523 // Tự động luyện tập (biến thể sự kiện)
+	ItemIDTDLT3   = 1524 // Tự động luyện tập (biến thể sự kiện)
 	ItemIDNhoTim  = 211  // Nho tím (+100% thể lực)
 	ItemIDNhoXanh = 212  // Nho xanh (+20% thể lực)
 	ItemIDPorata1 = 454  // Bông tai Porata Cấp 1
@@ -137,8 +139,10 @@ type Settings struct {
 	MobKindFilter   string `json:"mob_kind_filter"`    // "all" (cả 2) | "ground" (chỉ quái đất) | "fly" (chỉ quái bay)
 	MinMobHP        int64  `json:"min_mob_hp"`         // Lọc HP quái tối thiểu (0 = tắt)
 	MaxMobHP        int64  `json:"max_mob_hp"`         // Lọc HP quái tối đa (0 = tắt)
-	TargetMobName   string `json:"target_mob_name"`    // Lọc đánh theo tên quái (rỗng = mọi quái)
-	KsSkipHpPct     int    `json:"ks_skip_hp_pct"`     // KS vàng: bỏ qua quái dưới % HP khi có đối thủ đang đánh trong khu (0 = tắt)
+	TargetMobName       string `json:"target_mob_name"`        // Lọc đánh theo tên quái (rỗng = mọi quái)
+	KsSkipHpPct         int    `json:"ks_skip_hp_pct"`         // KS vàng: bỏ qua quái dưới % HP khi có đối thủ đang đánh trong khu (0 = tắt)
+	SwitchZoneWhenEmpty bool   `json:"switch_zone_when_empty"` // Tự đổi sang khu 0 người / ít người nhất khi hết quái sống
+	KilisAmuletMinutes  int    `json:"kilis_amulet_minutes"`   // Map 181 Ôsin: tự mua Bùa hỗ trợ Kilis (0 = tắt | 10 | 60 | 530 phút)
 
 	// 2. Chế độ Train mượt & Combo 27 Skill
 	TrainMode          string  `json:"train_mode"`            // "tdlt" (dùng TĐLT) | "chay" (up chay không TĐLT)
@@ -253,8 +257,10 @@ func DefaultSettings() Settings {
 		MobKindFilter:  "all",
 		MinMobHP:       0,
 		MaxMobHP:       0,
-		TargetMobName:  "",
-		KsSkipHpPct:    0,
+		TargetMobName:       "",
+		KsSkipHpPct:         0,
+		SwitchZoneWhenEmpty: false,
+		KilisAmuletMinutes:  0,
 
 		TrainMode:        "tdlt",
 		TeleToMobTDLT:    true,

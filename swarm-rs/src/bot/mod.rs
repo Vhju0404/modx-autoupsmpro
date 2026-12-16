@@ -3,6 +3,7 @@ pub mod combat;
 pub mod combo;
 pub mod fsm;
 pub mod goback;
+pub mod kilis_zone;
 pub mod profile;
 pub mod shop_bag;
 pub mod stats;

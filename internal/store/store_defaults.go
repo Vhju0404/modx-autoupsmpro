@@ -127,6 +127,11 @@ func NormalizeSettings(cfg model.Settings) model.Settings {
 	if cfg.KsSkipHpPct < 0 || cfg.KsSkipHpPct > 99 {
 		cfg.KsSkipHpPct = 0
 	}
+	switch cfg.KilisAmuletMinutes {
+	case 0, 10, 60, 530:
+	default:
+		cfg.KilisAmuletMinutes = 0
+	}
 
 	switch strings.ToLower(strings.TrimSpace(cfg.TrainMode)) {
 	case "tdlt", "chay":
@@ -360,6 +365,8 @@ func normalizeDropItemIDs(in []int) []int {
 		model.ItemIDPorata3: true,
 		model.ItemIDGoldBar: true,
 		model.ItemIDTDLT:    true,
+		model.ItemIDTDLT2:   true,
+		model.ItemIDTDLT3:   true,
 		model.ItemIDNhoTim:  true,
 		model.ItemIDNhoXanh: true,
 		193:                 true, // Capsule kỳ bí

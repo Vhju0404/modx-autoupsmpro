@@ -204,3 +204,31 @@ func TestKsSkipHpPctAndImport5thColumnMapID(t *testing.T) {
 		t.Fatalf("expected map IDs [155,29,0], got [%d,%d,%d]", accs[0].FarmMapID, accs[1].FarmMapID, accs[2].FarmMapID)
 	}
 }
+
+func TestKilisEmptyZoneAndTdltVariants(t *testing.T) {
+	st, err := New(t.TempDir())
+	if err != nil {
+		t.Fatalf("New store failed: %v", err)
+	}
+	cfg := st.GetSettings()
+	if cfg.SwitchZoneWhenEmpty || cfg.KilisAmuletMinutes != 0 {
+		t.Fatalf("defaults must be off: empty=%v kilis=%d", cfg.SwitchZoneWhenEmpty, cfg.KilisAmuletMinutes)
+	}
+	for _, valid := range []int{0, 10, 60, 530} {
+		cfg.SwitchZoneWhenEmpty = true
+		cfg.KilisAmuletMinutes = valid
+		saved, err := st.SaveSettings(cfg)
+		if err != nil || saved.KilisAmuletMinutes != valid || !saved.SwitchZoneWhenEmpty {
+			t.Fatalf("valid kilis=%d failed: got %d empty=%v err=%v", valid, saved.KilisAmuletMinutes, saved.SwitchZoneWhenEmpty, err)
+		}
+	}
+	cfg.KilisAmuletMinutes = 99
+	cfg.DropItemIDs = []int{521, 1523, 1524, 225}
+	saved, err := st.SaveSettings(cfg)
+	if err != nil || saved.KilisAmuletMinutes != 0 {
+		t.Fatalf("invalid kilis must normalize to 0, got %d err=%v", saved.KilisAmuletMinutes, err)
+	}
+	if len(saved.DropItemIDs) != 1 || saved.DropItemIDs[0] != 225 {
+		t.Fatalf("TDLT 521/1523/1524 must be protected from drop list, got %v", saved.DropItemIDs)
+	}
+}

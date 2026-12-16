@@ -269,13 +269,7 @@ pub fn effective_skill_range(sk: &SkillMeta) -> (i16, i16) {
     (rx, ry)
 }
 
-pub fn is_mob_allowed(m: &MobState, p: &TrainProfile, world: &Arc<SharedWorld>) -> bool {
-    if m.is_die || m.hp <= 0 || m.status == 0 || m.status == 1 {
-        return false;
-    }
-    if p.skip_super_mob && m.level_boss > 0 {
-        return false;
-    }
+pub fn matches_mob_filter_ignore_alive(m: &MobState, p: &TrainProfile, world: &Arc<SharedWorld>) -> bool {
     if !matches_mob_kind(world.mob_type(m.template_id), &p.mob_kind_filter) {
         return false;
     }
@@ -294,6 +288,16 @@ pub fn is_mob_allowed(m: &MobState, p: &TrainProfile, world: &Arc<SharedWorld>) 
         }
     }
     true
+}
+
+pub fn is_mob_allowed(m: &MobState, p: &TrainProfile, world: &Arc<SharedWorld>) -> bool {
+    if m.is_die || m.hp <= 0 || m.status == 0 || m.status == 1 {
+        return false;
+    }
+    if p.skip_super_mob && m.level_boss > 0 {
+        return false;
+    }
+    matches_mob_filter_ignore_alive(m, p, world)
 }
 
 pub fn has_any_mob_in_range(st: &SessionState, mobs: &[&MobState], rx: i16, ry: i16) -> bool {
@@ -449,17 +453,7 @@ pub fn try_pick_item(
             continue;
         }
         let itype = world.item_type(it.template_id);
-        let is_gem = it.template_id == 77 || it.template_id == 861;
-        let is_gold = matches!(it.template_id, 188..=190) || itype == 9;
-        let is_rare = it.template_id == ITEM_GOLD_BAR;
-        let is_equip = (0..=4).contains(&itype);
-
-        let want = is_rare
-            || (is_gem && (p.auto_pick_gems || p.pick_all))
-            || (is_gold && (p.auto_pick_gold || p.pick_all))
-            || p.pick_item_ids.contains(&it.template_id)
-            || (is_equip && (p.keep_all_skh || p.min_keep_stars > 0))
-            || p.pick_all;
+        let (want, is_rare, is_gem) = should_pick_ground_item(it.template_id, itype, p);
         if !want {
             continue;
         }
@@ -489,6 +483,20 @@ pub fn try_pick_item(
         }
     }
     None
+}
+
+pub fn should_pick_ground_item(template_id: i16, itype: i8, p: &TrainProfile) -> (bool, bool, bool) {
+    let is_gem = template_id == 77 || template_id == 861;
+    let is_gold = matches!(template_id, 188..=190) || itype == 9;
+    let is_rare = template_id == ITEM_GOLD_BAR;
+    let is_equip = (0..=4).contains(&itype);
+    let want = is_rare
+        || (is_gem && (p.auto_pick_gems || p.pick_all))
+        || (is_gold && (p.auto_pick_gold || p.pick_all))
+        || p.pick_item_ids.contains(&template_id)
+        || (is_equip && (p.keep_all_skh || p.min_keep_stars > 0))
+        || p.pick_all;
+    (want, is_rare, is_gem)
 }
 
 pub fn is_skh_slot(it: &ItemSlot) -> bool {

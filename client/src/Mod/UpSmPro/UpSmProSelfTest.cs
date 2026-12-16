@@ -216,6 +216,59 @@ namespace Mod.UpSmPro
             check("UpSmPro KS vang %HP (strict <, uu tien 100% truoc 52%, loc doi thu/de, fallback het quai) + bo qua An Trom",
                 ksCfg.KsSkipHpPct == 50 && ksThreshOk && rivalOk && benignBossOk
                 && ksPool.Count == 2 && ksPick?.mobId == 3 && fallbackPick?.mobId == 4);
+
+            // 11. Kilis (Map 181 Osin 10/60/530p) + Doi khu khi het quai (uu tien 0 nguoi -> it nhat, cooldown 10s) + TDLT 521/1523/1524
+            var kCfg = new UpSmProConfig();
+            using (var doc5 = JsonDocument.Parse("{\"settings\":{\"switch_zone_when_empty\":true,\"kilis_amulet_minutes\":60}}"))
+                kCfg.ApplyWrapper(doc5.RootElement);
+            var kBad = new UpSmProConfig();
+            using (var doc6 = JsonDocument.Parse("{\"settings\":{\"kilis_amulet_minutes\":99}}"))
+                kBad.ApplyWrapper(doc6.RootElement);
+            var (mOpenIdx, mOpenTier) = UpSmProKilisZone.MatchKilisMenuIndex(new[] { "Về nhà", "Bùa hỗ trợ", "Từ chối" }, 10);
+            var (mTier10, isT10) = UpSmProKilisZone.MatchKilisMenuIndex(new[] { "Đồng ý 5 ngọc 10 phút", "Đồng ý 28 ngọc 60 phút", "Đồng ý 250 ngọc 530 phút", "Từ chối" }, 10);
+            var (mTier60, isT60) = UpSmProKilisZone.MatchKilisMenuIndex(new[] { "Đồng ý 5 ngọc 10 phút", "Đồng ý 28 ngọc 60 phút", "Đồng ý 250 ngọc 530 phút", "Từ chối" }, 60);
+            var (mTier530, isT530) = UpSmProKilisZone.MatchKilisMenuIndex(new[] { "Đồng ý 5 ngọc 10 phút", "Đồng ý 28 ngọc 60 phút", "Đồng ý 250 ngọc 530 phút", "Từ chối" }, 530);
+            int[] zIds = { 0, 1, 2, 3, 4 };
+            int[] zPl0 = { 2, 0, 1, 0, 3 };
+            int[] zMax = { 15, 15, 15, 15, 15 };
+            int pick0 = UpSmProKilisZone.PickEmptyHopZone(zIds, zPl0, zMax, 0, z => z == 1, new HashSet<int>(), 3, 7);
+            int[] zPlBusy = { 2, 4, 1, 3, 15 };
+            int pickLeast = UpSmProKilisZone.PickEmptyHopZone(zIds, zPlBusy, zMax, 0, null, new HashSet<int>(), 3, 0);
+            bool cdParseOk = UpSmProKilisZone.ParseZoneCooldownSec("Bạn chỉ có thể đổi khu vực sau 8 giây nữa") == 8
+                && UpSmProKilisZone.ParseZoneCooldownSec("Chào mừng tới sa mạc") == 0
+                && UpSmProKilisZone.IsNotEnoughGemsMessage("Bạn không đủ ngọc để thực hiện");
+            bool tdltIdOk = UpSmProShopAndBag.IsTdltItemId(521) && UpSmProShopAndBag.IsTdltItemId(1523) && UpSmProShopAndBag.IsTdltItemId(1524)
+                && UpSmProShopAndBag.IsProtectedDropItem(1523, 27) && UpSmProShopAndBag.IsProtectedDropItem(1524, 27)
+                && UpSmProKilisZone.RequiredGemsForKilis(10) == 5 && UpSmProKilisZone.RequiredGemsForKilis(60) == 28 && UpSmProKilisZone.RequiredGemsForKilis(530) == 250;
+            var shopMe = new Char
+            {
+                arrItemShop = new[]
+                {
+                    new[]
+                    {
+                        new Item { template = new ItemTemplate(521, 27, 3, "TDLT", "", 0, 0, 0, 0, false), buyGold = 1 },
+                        new Item { template = new ItemTemplate(457, 27, 3, "TV", "", 0, 0, 0, 0, false), buyCoin = 500_000_000 },
+                        new Item { template = new ItemTemplate(999, 27, 3, "Spec", "", 0, 0, 0, 0, false), isBuySpec = true, buySpec = 10 },
+                    }
+                }
+            };
+            bool buyTypeOk = UpSmProShopAndBag.ResolveShopBuyType(shopMe, 521, 1) == 1
+                && UpSmProShopAndBag.ResolveShopBuyType(shopMe, 457, 0) == 0
+                && UpSmProShopAndBag.ResolveShopBuyType(shopMe, 999, 1) == 3
+                && UpSmProShopAndBag.ResolveShopBuyType(null, 521, 1) == 1
+                && UpSmProShopAndBag.ResolveShopBuyType(null, 457, 0) == 0;
+            string[] bhmRoot = { "Thưởng Bùa 1h ngẫu nhiên", "Kiểm tra Giao dịch 1 ngọc", "Sách Tuyệt Kỹ", "Cửa hàng Bùa", "Nâng cấp Vật phẩm" };
+            string[] bhmDur = { "Bùa Dùng 1 giờ", "Bùa Dùng 8 giờ", "Bùa Dùng 1 tháng", "Đóng" };
+            bool bhmMenuOk = UpSmProShopAndBag.FindCharmMenuIndex(bhmRoot, "1h") == 3
+                && UpSmProShopAndBag.FindCharmMenuIndex(bhmDur, "1h") == 0
+                && UpSmProShopAndBag.FindCharmMenuIndex(bhmDur, "8h") == 1
+                && UpSmProShopAndBag.FindCharmMenuIndex(bhmDur, "1m") == 2
+                && UpSmProKilisZone.IsShopBlockedMessage("Chức năng bảo vệ đã được bật")
+                && UpSmProKilisZone.ParseZoneCooldownSec("Vui lòng chờ 7 giây nữa", true) == 7;
+            check("UpSmPro Kilis (Osin 10/60/530p) + Doi khu het quai (Mod PC) + TDLT 521/1523/1524 + BHM menu/bao ve + buyType(0/1/3)",
+                kCfg.SwitchZoneWhenEmpty && kCfg.KilisAmuletMinutes == 60 && kBad.KilisAmuletMinutes == 0
+                && mOpenIdx == 1 && !mOpenTier && mTier10 == 0 && isT10 && mTier60 == 1 && isT60 && mTier530 == 2 && isT530
+                && pick0 == 3 && pickLeast == 2 && cdParseOk && tdltIdOk && buyTypeOk && bhmMenuOk);
         }
     }
 }

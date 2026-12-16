@@ -26,6 +26,7 @@ namespace Mod.UpSmPro
         public readonly UpSmProBossRadar BossRadar = new UpSmProBossRadar();
         public readonly UpSmProComboRunner Combo = new UpSmProComboRunner();
         public readonly UpSmProShopAndBag ShopBag = new UpSmProShopAndBag();
+        public readonly UpSmProKilisZone KilisZone = new UpSmProKilisZone();
 
         public string FsmState { get; private set; } = "Init";
         public string StatusText { get; private set; } = "Khởi động";
@@ -104,6 +105,7 @@ namespace Mod.UpSmPro
             AutoTuner.ResetStats();
             Combo.Reset();
             ShopBag.ResetShopState();
+            KilisZone.ResetSession();
         }
 
         public void OnMobDamaged(int mobId)
@@ -141,11 +143,24 @@ namespace Mod.UpSmPro
         {
             lastZoneListMapId = TileMap.mapID;
             lastZoneListAtMs = nowMs;
+            bool silentScan = KilisZone.HasPendingEmptyScan || pendingZoneSwitch;
+            if (silentScan) GameCanvas.panel?.hideNow();
+            if (KilisZone.HasPendingEmptyScan && GameOps.InGame && !GameOps.IsDead)
+            {
+                bool hasAlive = UpSmProCombatHelper.CollectValidMobs(Config).Count > 0;
+                if (KilisZone.OnZoneListReceivedImmediate(GameOps.Me, Config, BossRadar, Goback.ResolveTargetZone(Config), Combo.IsChargingTtnl, hasAlive, nowMs, out int ezZone))
+                {
+                    lastZoneSwitchAtMs = nowMs;
+                    AutoTuner.ClearPending();
+                    SetStatus("EmptyZone", ezZone >= 0 ? $"Hết quái → đổi K{ezZone}" : "Hết quái → đổi khu");
+                }
+            }
         }
 
         public void OnMapLoaded(int mapId, int zoneId)
         {
             ShopBag.ResetShopState();
+            KilisZone.OnMapLoaded(mapId, zoneId, Environment.TickCount64);
             Combo.Reset();
             AutoTuner.OnZoneChange();
             lastMapLoadAtMs = Environment.TickCount64;
@@ -263,7 +278,7 @@ namespace Mod.UpSmPro
 
             // Tắt auto gốc của client để không đá với bộ đánh mượt Mod PC
             GameScr.isAutoPlay = false;
-            DismissServerAlertPopup();
+            UpSmProShopAndBag.DismissBlockingPopups();
 
             if (Config.CharSpeed > 0 && me.cspeed != Config.CharSpeed)
                 me.cspeed = Config.CharSpeed;
@@ -511,6 +526,8 @@ namespace Mod.UpSmPro
             }
 
             Goback.RememberFarmPosition(TileMap.mapID, TileMap.zoneID, me.cx, me.cy);
+            if (Config.KilisAmuletMinutes > 0 && KilisZone.TryStepKilisAmulet(me, Config, lastMapLoadAtMs, nowMs, out string kilisSt))
+            { SetStatus("KilisAmulet", kilisSt); return; }
 
             // P5: Hút đồ rơi thông minh (khi đang dọn cụm quái chỉ nhặt quanh 180px + đồ hiếm; dọn xong hút toàn map TĐLT)
             List<Mob> validMobs = UpSmProCombatHelper.CollectValidMobs(Config);
@@ -518,10 +535,12 @@ namespace Mod.UpSmPro
             (int refRx, int refRy) = UpSmProCombatHelper.EffectiveSkillRange(refSkill);
             bool hasMobInRange = UpSmProCombatHelper.HasAnyMobInRange(me, validMobs, refRx, refRy);
 
+            bool pickedLoot = false;
             if (nowMs - lastLootAtMs >= 380L)
             {
                 if (UpSmProCombatHelper.TryPickMatchingItem(me, Config, Stats, tdltActive, hasMobInRange, out string rareMsg))
                 {
+                    pickedLoot = true;
                     lastLootAtMs = nowMs;
                     if (!string.IsNullOrEmpty(rareMsg))
                         OnEmitEvent?.Invoke("loot_rare", $"{rareMsg} tại M{TileMap.mapID} K{TileMap.zoneID}");
@@ -546,16 +565,23 @@ namespace Mod.UpSmPro
             }
 
             // P5c: Tàn sát cả khu mượt chuẩn TeaMobi v250 (Blink 0 hoạt ảnh + đánh ngay cùng tick)
-            StepCombat(me, validMobs, refSkill, tdltActive, nowMs, gameNowMs);
+            StepCombat(me, validMobs, refSkill, tdltActive, pickedLoot, nowMs, gameNowMs);
         }
 
-        private void StepCombat(Char me, List<Mob> mobs, Skill refSkill, bool tdltActive, long nowMs, long gameNowMs)
+        private void StepCombat(Char me, List<Mob> mobs, Skill refSkill, bool tdltActive, bool pickedLoot, long nowMs, long gameNowMs)
         {
             if (mobs.Count == 0)
             {
                 AutoTuner.ClearPendingPreserveConfirmed(lastHitConfirmAtMs);
                 sameMobMissCount = 0;
-                SetStatus("WaitMob", "Đợi quái hồi sinh");
+                string waitTxt = "Đợi quái hồi sinh";
+                if (Config.SwitchZoneWhenEmpty)
+                {
+                    if (KilisZone.TryStepEmptyZoneSwitch(me, Config, BossRadar, Goback.ResolveTargetZone(Config), pickedLoot, lastMapLoadAtMs, nowMs, out string ezSt))
+                    { SetStatus("EmptyZone", ezSt); return; }
+                    if (!string.IsNullOrEmpty(ezSt)) waitTxt = ezSt;
+                }
+                SetStatus("WaitMob", waitTxt);
                 MaybeAntiAfk(me, nowMs);
                 return;
             }
@@ -564,8 +590,8 @@ namespace Mod.UpSmPro
             (int rx, int ry) = UpSmProCombatHelper.EffectiveSkillRange(skill ?? refSkill);
             bool tdltBlink = tdltActive && Config.TeleToMobTdlt;
             bool tdltStandStill = Config.TrainMode == "tdlt" && tdltActive && !Config.TeleToMobTdlt;
-            int pickRx = tdltBlink ? System.Math.Max(36, rx - 52) : rx;
-            int pickRy = tdltBlink ? System.Math.Max(36, ry - 24) : ry;
+            int pickRx = tdltBlink ? System.Math.Min(50, System.Math.Max(36, rx - 52)) : rx;
+            int pickRy = tdltBlink ? System.Math.Min(50, System.Math.Max(36, ry - 24)) : ry;
 
             bool ksActive = Config.KsSkipHpPct > 0 && nowMs <= rivalAttackUntilMs && UpSmProCombatHelper.HasOtherRivalUnitInMap(me);
             List<Mob> attackPool = mobs;
@@ -591,28 +617,27 @@ namespace Mod.UpSmPro
                 sameMobMissCount = 0;
             int adx = System.Math.Abs(me.cx - anchorX);
             int ady = System.Math.Abs(me.cy - anchorY);
-            if (sameMob && sameMobMissCount >= 4 && adx <= 24 && ady <= 24)
+            int liveX = target.x > 0 ? target.x : anchorX;
+            int liveY = target.y > 0 ? target.y : anchorY;
+            bool forceSnapCenter = tdltBlink && sameMob && sameMobMissCount >= 1
+                && (System.Math.Abs(me.cx - liveX) > 24 || System.Math.Abs(me.cy - liveY) > 24);
+            if (sameMob && sameMobMissCount >= 4)
             {
-                target.isDie = true;
-                target.status = 0;
                 AutoTuner.ClearPendingPreserveConfirmed(lastHitConfirmAtMs);
-                AutoTuner.ResetMissStreak();
-                lastTargetMobId = -1;
                 sameMobMissCount = 0;
-                return;
             }
-            bool forceSnapCenter = tdltBlink && sameMob && sameMobMissCount >= 1 && (adx > 24 || ady > 24);
 
             if (!tdltStandStill)
             {
                 if (forceSnapCenter || adx > pickRx || ady > pickRy)
                 {
                     bool isFly = UpSmProCombatHelper.IsFlyMob(target);
-                    // TĐLT Blink: nhảy thẳng vào tâm gốc server (anchorX, anchorY) để triệt tiêu miss do lệch RNG đi bộ
+                    int targetX = forceSnapCenter ? liveX : anchorX;
+                    int targetY = forceSnapCenter ? liveY : anchorY;
                     int standX = (tdltBlink || isFly)
-                        ? anchorX
+                        ? targetX
                         : UpSmProCombatHelper.ComputeClusterStandX(me.cx, anchorX, anchorY, mobs, rx);
-                    int dstY = anchorY;
+                    int dstY = targetY;
 
                     bool moved = tdltBlink
                         ? GameOps.InstantBlinkTo(standX, dstY, snapFloor: !isFly)
@@ -700,19 +725,6 @@ namespace Mod.UpSmPro
             }
             return false;
         }
-
-        private static void DismissServerAlertPopup()
-        {
-            if (GameCanvas.currentDialog is MsgDlg msg && msg.center != null)
-            {
-                string txt = ModConfig.Fold(GameHostDialogText(msg));
-                if (txt.Contains("su kien") || txt.Contains("thong bao") || txt.Contains("qua tang") || txt.Contains("khuyen mai"))
-                    GameCanvas.endDlg();
-            }
-        }
-
-        private static string GameHostDialogText(MsgDlg msg)
-            => msg.info != null ? string.Join(" ", msg.info) : "";
 
         private void ReportPreGameStatus(long nowMs)
         {

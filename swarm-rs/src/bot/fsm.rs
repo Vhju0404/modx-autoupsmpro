@@ -9,6 +9,7 @@ use crate::bot::combat::{
 };
 use crate::bot::combo::ComboRunner;
 use crate::bot::goback::GobackState;
+use crate::bot::kilis_zone::KilisZoneController;
 use crate::bot::profile::{TrainProfile, ITEM_GOLD_BAR};
 use crate::bot::shop_bag::{count_bag_item, BagShopTask, ShopBagRunner};
 use crate::bot::stats::TrainStatsTracker;
@@ -34,6 +35,7 @@ pub struct BotFsm {
     pub boss_radar: BossRadar,
     pub combo: ComboRunner,
     pub shop_bag: ShopBagRunner,
+    pub kilis_zone: KilisZoneController,
     pub nav: Navigator,
 
     pub fsm_state: String,
@@ -83,6 +85,7 @@ impl BotFsm {
             boss_radar: BossRadar::default(),
             combo: ComboRunner::default(),
             shop_bag: ShopBagRunner::default(),
+            kilis_zone: KilisZoneController::default(),
             nav: Navigator::default(),
             fsm_state: "Init".into(),
             status_text: "Khởi động".into(),
@@ -119,21 +122,20 @@ impl BotFsm {
     }
 
     pub fn apply_profile(&mut self, profile: TrainProfile) {
-        let old_map = self.goback.resolve_target_map(&self.profile);
-        let old_zone = self.goback.resolve_target_zone(&self.profile);
+        let (old_map, old_zone) = (self.goback.resolve_target_map(&self.profile), self.goback.resolve_target_zone(&self.profile));
+        let (old_kilis, old_tdlt, old_tid) = (self.profile.kilis_amulet_minutes, self.profile.auto_buy_tdlt, self.profile.tdlt_item_id);
+        let (old_ch, old_ch_dur, old_ch_ids) = (self.profile.auto_buy_charm, self.profile.charm_duration.clone(), self.profile.charm_item_ids.clone());
         self.profile = profile;
-        let new_map = self.goback.resolve_target_map(&self.profile);
-        let new_zone = self.goback.resolve_target_zone(&self.profile);
+        if self.profile.kilis_amulet_minutes != old_kilis { self.kilis_zone.clear_fail_backoff(); }
+        if self.profile.auto_buy_tdlt != old_tdlt || self.profile.tdlt_item_id != old_tid { self.shop_bag.clear_tdlt_fail_backoff(); }
+        if self.profile.auto_buy_charm != old_ch || self.profile.charm_duration != old_ch_dur || self.profile.charm_item_ids != old_ch_ids { self.shop_bag.clear_charm_backoff(); }
+        let (new_map, new_zone) = (self.goback.resolve_target_map(&self.profile), self.goback.resolve_target_zone(&self.profile));
         if new_map != old_map {
             self.nav.cancel();
             self.goback.need_return_coords = false;
-            self.last_zone_switch_ms = 0;
-            self.wrong_zone_since_ms = 0;
-            self.pacer.clear_pending();
+            self.last_zone_switch_ms = 0; self.wrong_zone_since_ms = 0; self.pacer.clear_pending();
         } else if new_zone != old_zone {
-            self.last_zone_switch_ms = 0;
-            self.wrong_zone_since_ms = 0;
-            self.pacer.clear_pending();
+            self.last_zone_switch_ms = 0; self.wrong_zone_since_ms = 0; self.pacer.clear_pending();
         }
     }
 
@@ -249,8 +251,14 @@ impl BotFsm {
         }
     }
 
+    pub fn on_server_text(&mut self, text: &str, st: &SessionState, now_ms: i64) {
+        self.kilis_zone.on_server_text(text, now_ms);
+        self.shop_bag.on_server_text(text, st, now_ms);
+    }
+
     pub fn on_map_loaded(&mut self, map_id: u16, zone_id: i8, now_ms: i64) {
         self.nav.on_map_loaded(map_id, now_ms);
+        self.kilis_zone.on_map_loaded(map_id, zone_id, now_ms);
         self.combo.reset();
         self.pacer.on_zone_change();
         self.last_map_load_ms = now_ms;
@@ -565,6 +573,9 @@ impl BotFsm {
             self.goback.need_return_coords = false;
         }
         self.goback.remember_farm_pos(st.map_id, st.zone_id, st.cx, st.cy);
+        if self.profile.kilis_amulet_minutes > 0 {
+            if let Some(lbl) = self.kilis_zone.try_step_kilis_amulet(st, &self.profile, self.last_map_load_ms, now_ms, out_pkts) { self.set_status("KilisAmulet", lbl); return; }
+        }
 
         let mobs_snap: Vec<_> = st
             .mobs
@@ -578,7 +589,9 @@ impl BotFsm {
         let has_mob_in_range = has_any_mob_in_range(st, &mob_refs_pre, ref_rx, ref_ry);
 
         // P5: Hút đồ rơi thông minh (đang dọn cụm quái chỉ hút <= 180px + đồ hiếm; dọn xong hút toàn map TĐLT)
+        let mut picked_loot = false;
         if now_ms - self.last_loot_ms >= 380 {
+            let prev_pkts = out_pkts.len();
             if let Some(rare) = try_pick_item(st, &self.profile, world, &mut self.stats, tdlt_active, has_mob_in_range, out_pkts) {
                 self.last_loot_ms = now_ms;
                 self.outbound.push(OutboundEvent::Event {
@@ -586,6 +599,7 @@ impl BotFsm {
                     message: format!("{} tại M{} K{}", rare, st.map_id, st.zone_id),
                 });
             }
+            if out_pkts.len() > prev_pkts { picked_loot = true; self.last_loot_ms = now_ms; }
         }
 
         // P5b: Chiêu hỗ trợ / buff (gồm cơ chế ẩn Namek tự hồi sinh hồi HP/KI — đợi vào đúng khu & ổn định 1.2s)
@@ -612,7 +626,7 @@ impl BotFsm {
         }
 
         // P5c: Tàn sát cả khu mượt chuẩn TeaMobi v250 (Blink 0 hoạt ảnh + đánh ngay cùng tick)
-        self.step_combat(st, world, &mobs_snap, ref_skill.as_ref(), tdlt_active, now_ms, out_pkts);
+        self.step_combat(st, world, &mobs_snap, ref_skill.as_ref(), tdlt_active, picked_loot, now_ms, out_pkts);
     }
 
     fn step_combat(
@@ -622,6 +636,7 @@ impl BotFsm {
         mobs_snap: &[crate::state::MobState],
         ref_skill: Option<&crate::world::shared::SkillMeta>,
         tdlt_active: bool,
+        picked_loot: bool,
         now_ms: i64,
         out_pkts: &mut Vec<Packet>,
     ) {
@@ -646,6 +661,11 @@ impl BotFsm {
                 }
                 return;
             }
+            if self.profile.switch_zone_when_empty {
+                let (acted, switched, lbl) = self.kilis_zone.try_step_empty_zone_switch(st, &self.profile, world, &mut self.boss_radar, self.goback.resolve_target_zone(&self.profile), picked_loot, self.last_map_load_ms, now_ms, out_pkts);
+                if acted { if switched { self.last_zone_switch_ms = now_ms; self.pacer.clear_pending(); } self.set_status("EmptyZone", lbl); return; }
+                if !lbl.is_empty() { self.set_status("WaitMob", lbl); return; }
+            }
             self.set_status("WaitMob", "Đợi quái hồi sinh");
             if self.profile.anti_afk_mode != "off" && now_ms - self.last_anti_afk_ms >= 45_000 {
                 self.last_anti_afk_ms = now_ms;
@@ -665,9 +685,9 @@ impl BotFsm {
 
         let tdlt_blink = tdlt_active && self.profile.tele_to_mob_tdlt;
         let tdlt_stand_still = self.profile.train_mode == "tdlt" && tdlt_active && !self.profile.tele_to_mob_tdlt;
-        // TĐLT Blink: chừa biên ±52px chống hụt do quái đất (TYPE_DI) đi lang thang quanh x_first
+        // TĐLT Blink chuẩn Mod PC (< 51px): luôn áp sát <= 50px quanh quái để chống hụt do quái đi bộ lệch tâm
         let (pick_rx, pick_ry) = if tdlt_blink {
-            ((rx - 52).max(36), (ry - 24).max(36))
+            ((rx - 52).clamp(36, 50), (ry - 24).clamp(36, 50))
         } else {
             (rx, ry)
         };
@@ -677,27 +697,17 @@ impl BotFsm {
             st, &mob_refs, pick_rx, pick_ry, tdlt_blink, self.profile.ks_skip_hp_pct, now_ms,
         ) else { return };
 
-        // Theo dõi riêng số phát hụt liên tiếp trên CÙNG 1 con quái (chỉ đánh dấu quái ảo nếu trượt >= 4 phát ngay tâm!)
         let same_mob = self.last_target_mob_id == Some(primary.mob_id);
-        if !same_mob {
-            self.same_mob_miss_count = 0;
-        } else if st.last_hit_confirm_ms >= self.last_attack_ms && self.last_attack_ms > 0 {
+        if !same_mob || (st.last_hit_confirm_ms >= self.last_attack_ms && self.last_attack_ms > 0) {
             self.same_mob_miss_count = 0;
         }
         let dist_center_x = (st.cx - primary.x).abs();
         let dist_center_y = (st.cy - primary.y).abs();
-        if same_mob && self.same_mob_miss_count >= 4 && dist_center_x <= 24 && dist_center_y <= 24 {
-            if let Some(m) = st.mobs.iter_mut().find(|m| m.mob_id == primary.mob_id) {
-                m.is_die = true;
-                m.status = 0;
-            }
-            self.pacer.clear_pending_preserve_confirmed(st.last_hit_confirm_ms);
-            self.pacer.reset_miss_streak();
-            self.last_target_mob_id = None;
-            self.same_mob_miss_count = 0;
-            return;
-        }
         let force_snap_center = tdlt_blink && same_mob && self.same_mob_miss_count >= 1 && (dist_center_x > 24 || dist_center_y > 24);
+        if same_mob && self.same_mob_miss_count >= 4 {
+            self.pacer.clear_pending_preserve_confirmed(st.last_hit_confirm_ms);
+            self.same_mob_miss_count = 0;
+        }
 
         if !tdlt_stand_still {
             if force_snap_center || dist_center_x > pick_rx || dist_center_y > pick_ry {

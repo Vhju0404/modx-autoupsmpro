@@ -141,7 +141,11 @@ pub async fn run_farm_session(
                     while let Some(sys_msg) = st.pending_maint_queue.pop() {
                         fsm.report_maintenance_if_detected(&sys_msg, now_ms);
                     }
+                    while let Some(info_msg) = st.pending_info_queue.pop() {
+                        fsm.on_server_text(&info_msg, &st, now_ms);
+                    }
                     if let Some(dlg) = st.pending_dialog_queue.pop() {
+                        fsm.on_server_text(&dlg, &st, now_ms);
                         let f = fold_vi(&dlg);
                         if f.contains("saitaikhoan") || f.contains("saimatkhau") || f.contains("bikhoa") {
                             fatal_err = Some(dlg);

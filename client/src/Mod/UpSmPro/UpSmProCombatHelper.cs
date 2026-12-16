@@ -258,10 +258,9 @@ namespace Mod.UpSmPro
             return me.myskill;
         }
 
-        public static bool IsMobAllowed(Mob m, UpSmProConfig cfg)
+        public static bool MatchesMobFilterIgnoreAlive(Mob m, UpSmProConfig cfg)
         {
-            if (m == null || m.hp <= 0 || m.status == 0 || m.status == 1 || (m.isDie && m.status != 5) || m.isMobMe) return false;
-            if (cfg.SkipSuperMob && m.levelBoss > 0) return false;
+            if (m == null || m.isMobMe) return false;
             MobTemplate tpl = m.getTemplate();
             if (tpl != null && !MatchesMobKind(tpl.type, cfg.MobKindFilter)) return false;
             long maxHp = m.maxHp > 0 ? m.maxHp : m.hp;
@@ -274,6 +273,13 @@ namespace Mod.UpSmPro
                     return false;
             }
             return true;
+        }
+
+        public static bool IsMobAllowed(Mob m, UpSmProConfig cfg)
+        {
+            if (m == null || m.hp <= 0 || m.status == 0 || m.status == 1 || (m.isDie && m.status != 5) || m.isMobMe) return false;
+            if (cfg.SkipSuperMob && m.levelBoss > 0) return false;
+            return MatchesMobFilterIgnoreAlive(m, cfg);
         }
 
         public static List<Mob> CollectValidMobs(UpSmProConfig cfg)

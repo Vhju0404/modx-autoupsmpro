@@ -101,6 +101,7 @@ window.TAB_TRAIN = {
           <div class="toggle-row">
             <label class="chk-pill" title="Chỉ tích khi muốn ghi đè Map/Khu chung này lên tất cả acc (xóa khu riêng từng acc)"><input type="checkbox" id="tApplyMapAll" /> Áp dụng Map/Khu này cho mọi acc</label>
             <label class="chk-pill"><input type="checkbox" id="tLockZone" ${cfg.lock_zone ? "checked" : ""} /> Khóa khu hiện tại</label>
+            <label class="chk-pill" title="Khi khu hiện tại hết sạch quái sống, tự nhảy sang khu 0 người hoặc ít người nhất (tôn trọng cooldown 10s)"><input type="checkbox" id="tSwitchEmpty" ${cfg.switch_zone_when_empty ? "checked" : ""} onchange="TAB_TRAIN.onSwitchEmptyToggle(this.checked)" /> 🔄 Đổi khu khi hết quái</label>
             <label class="chk-pill"><input type="checkbox" id="tAvoidCrowd" ${cfg.avoid_crowded ? "checked" : ""} /> Tránh khu đông</label>
             <label class="chk-pill"><input type="checkbox" id="tAutoSplit" ${cfg.auto_split_zones ? "checked" : ""} onchange="TAB_TRAIN.onAutoSplitToggle(this.checked)" /> Tự tách khu liên acc</label>
             <label class="chk-pill"><input type="checkbox" id="tSkipSuper" ${cfg.skip_super_mob ? "checked" : ""} /> Bỏ qua Siêu Quái</label>
@@ -134,11 +135,19 @@ window.TAB_TRAIN = {
             </div>
             <div class="form-field"><label>Tốc độ game (1.0 .. 2.0)</label><input id="tGameSpd" type="number" step="0.1" min="1" max="2" value="${cfg.game_speed ?? 1.0}" /></div>
             <div class="form-field"><label>Tốc độ chạy nhân vật (4..15)</label><input id="tCharSpd" type="number" min="4" max="15" value="${cfg.char_speed ?? 9}" /></div>
+            <div class="form-field"><label>🔮 Mua Bùa hỗ trợ Kilis (Map 181 Ôsin)</label>
+              <select id="tKilisAmulet" onchange="APP_STATE.dirtyTabs.train=true">
+                <option value="0" ${!cfg.kilis_amulet_minutes ? "selected" : ""}>Tắt</option>
+                <option value="10" ${cfg.kilis_amulet_minutes === 10 ? "selected" : ""}>10 phút (5 ngọc)</option>
+                <option value="60" ${cfg.kilis_amulet_minutes === 60 ? "selected" : ""}>60 phút (28 ngọc)</option>
+                <option value="530" ${cfg.kilis_amulet_minutes === 530 ? "selected" : ""}>530 phút (250 ngọc)</option>
+              </select>
+            </div>
           </div>
           <div class="toggle-row">
             <label class="chk-pill"><input type="checkbox" id="tNoAnim" ${cfg.fast_attack_no_anim ? "checked" : ""} /> Xóa hoạt ảnh skill &amp; xả gói trực tiếp</label>
             <label class="chk-pill"><input type="checkbox" id="tTeleTdlt" ${cfg.tele_to_mob_tdlt !== false ? "checked" : ""} /> Tàn sát cả khu — Blink 0 hoạt ảnh tới mọi quái (TĐLT)</label>
-            <label class="chk-pill"><input type="checkbox" id="tUseTdlt" ${cfg.use_tdlt_if_have ? "checked" : ""} /> Tự bật TĐLT trong túi</label>
+            <label class="chk-pill"><input type="checkbox" id="tUseTdlt" ${cfg.use_tdlt_if_have ? "checked" : ""} /> Tự bật TĐLT trong túi (521/1523/1524)</label>
             <label class="chk-pill"><input type="checkbox" id="tBuyTdlt" ${cfg.auto_buy_tdlt ? "checked" : ""} /> Tự qua Santa mua TĐLT (521)</label>
           </div>
         </div>
@@ -311,6 +320,16 @@ window.TAB_TRAIN = {
       FMT.toast("Đã chuyển Khu Up về -1 để Tự tách khu liên acc hoạt động!", "info");
     }
   },
+  onSwitchEmptyToggle(checked) {
+    APP_STATE.dirtyTabs.train = true;
+    if (!checked) return;
+    const zEl = document.getElementById("tZoneId");
+    const lockEl = document.getElementById("tLockZone");
+    let adjusted = false;
+    if (zEl && parseInt(zEl.value, 10) >= 0) { zEl.value = -1; adjusted = true; }
+    if (lockEl && lockEl.checked) { lockEl.checked = false; adjusted = true; }
+    if (adjusted) FMT.toast("Đã chuyển Khu Up về -1 và mở khóa khu để Đổi khu khi hết quái hoạt động!", "info");
+  },
 
   async save() {
     const parseIdList = (elId) => (document.getElementById(elId)?.value || "")
@@ -351,6 +370,8 @@ window.TAB_TRAIN = {
       target_mob_name: document.getElementById("tMobName").value.trim(),
       ks_skip_hp_pct: Math.max(0, Math.min(99, parseInt(document.getElementById("tKsSkipHp")?.value, 10) || 0)),
       lock_zone: document.getElementById("tLockZone").checked,
+      switch_zone_when_empty: document.getElementById("tSwitchEmpty").checked,
+      kilis_amulet_minutes: parseInt(document.getElementById("tKilisAmulet")?.value, 10) || 0,
       avoid_crowded: document.getElementById("tAvoidCrowd").checked,
       auto_split_zones: document.getElementById("tAutoSplit").checked,
       skip_super_mob: document.getElementById("tSkipSuper").checked,

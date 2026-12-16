@@ -3,12 +3,15 @@ use serde_json::Value;
 
 pub const ITEM_GOLD_BAR: i16 = 457;
 pub const ITEM_TDLT: i16 = 521;
+pub const ITEM_TDLT_2: i16 = 1523;
+pub const ITEM_TDLT_3: i16 = 1524;
 pub const ITEM_NHO_TIM: i16 = 211;
 pub const ITEM_NHO_XANH: i16 = 212;
 pub const ITEM_PORATA_1: i16 = 454;
 pub const ITEM_PORATA_2: i16 = 921;
 pub const ITEM_PORATA_3: i16 = 1884;
 pub const ICON_TDLT_BUFF: i16 = 4387;
+pub const ICON_KILIS_BUFF: i16 = 15359;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TrainProfile {
@@ -24,6 +27,8 @@ pub struct TrainProfile {
     pub max_mob_hp: i64,
     pub target_mob_name: String,
     pub ks_skip_hp_pct: i32,
+    pub switch_zone_when_empty: bool,
+    pub kilis_amulet_minutes: i32,
     pub avoid_farm_zones: Vec<i8>,
 
     pub train_mode: String,        // "tdlt" | "chay"
@@ -103,6 +108,8 @@ impl Default for TrainProfile {
             max_mob_hp: 0,
             target_mob_name: String::new(),
             ks_skip_hp_pct: 0,
+            switch_zone_when_empty: false,
+            kilis_amulet_minutes: 0,
             avoid_farm_zones: Vec::new(),
 
             train_mode: "tdlt".into(),
@@ -263,6 +270,10 @@ impl TrainProfile {
         set_str(s, "target_mob_name", &mut self.target_mob_name);
         if let Some(v) = s.get("ks_skip_hp_pct").and_then(|v| v.as_i64()) {
             self.ks_skip_hp_pct = v.clamp(0, 99) as i32;
+        }
+        set_bool(s, "switch_zone_when_empty", &mut self.switch_zone_when_empty);
+        if let Some(v) = s.get("kilis_amulet_minutes").and_then(|v| v.as_i64()) {
+            self.kilis_amulet_minutes = crate::bot::kilis_zone::normalize_kilis_minutes(v as i32);
         }
 
         set_str_low(s, "train_mode", &mut self.train_mode);

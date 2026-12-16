@@ -28,6 +28,7 @@ namespace Mod.UpSmPro
         public const int SantaMapId = 5;
         public const int SantaNpcId = 39;
         public const int BaHatMitNpcId = 21;
+        public const long GemFailBackoffMs = 1_800_000L; // 30 phút (tự mở sớm ngay khi luong/luongKhoa tăng)
 
         private long lastGrapeAtMs;
         private long lastClanAskAtMs;
@@ -35,9 +36,14 @@ namespace Mod.UpSmPro
         private long lastPotentialAtMs;
         private long lastShopActionAtMs;
         private long lastCharmBoughtAtMs;
+        private long charmAttemptStartAtMs;
+        private long charmBlockedUntilMs;
         private long lastTdltUseAtMs;
         private long lastTdltBuySentAtMs;
-        private long lastTdltBuyFailAtMs;
+        private long tdltAttemptStartAtMs;
+        private long tdltRetryAfterMs;
+        private int tdltFailLuong = -1;
+        private int tdltFailLuongKhoa = -1;
         private long lastFusionUseAtMs;
         private long lastDropAtMs;
         private int pendingDropSlot = -1;
@@ -49,12 +55,177 @@ namespace Mod.UpSmPro
         private bool shopOpened;
         private int sellPendingIdx = -1;
 
-        public void ResetShopState()
+        public static void CloseShopPanels()
+        {
+            if (GameCanvas.panel != null && GameCanvas.panel.isShow)
+                GameCanvas.panel.hideNow();
+            if (GameCanvas.panel2 != null && GameCanvas.panel2.isShow)
+                GameCanvas.panel2.hideNow();
+        }
+
+        public static void DismissBlockingPopups()
+        {
+            if (ChatPopup.serverChatPopUp != null)
+            {
+                ChatPopup.serverChatPopUp.perform(1001, null);
+                return;
+            }
+            if (ChatPopup.currChatPopup != null
+                && !ChatPopup.currChatPopup.isShopDetail
+                && ChatPopup.performDelay <= 0
+                && ChatPopup.currChatPopup.cmdMsg1 == null
+                && ChatPopup.currChatPopup.cmdMsg2 == null
+                && (GameCanvas.menu == null || !GameCanvas.menu.showMenu))
+            {
+                if (ChatPopup.currChatPopup.cmdNextLine != null)
+                    ChatPopup.currChatPopup.cmdNextLine.performAction();
+                else
+                {
+                    ChatPopup.currChatPopup = null;
+                    Char.chatPopup = null;
+                    GameScr.info1.isUpdate = true;
+                    Char.isLockKey = false;
+                }
+                return;
+            }
+            if (GameCanvas.currentDialog is MsgDlg msg && msg.center != null && msg.left == null && msg.right == null)
+                GameCanvas.endDlg();
+        }
+
+        public static int FindCharmMenuIndex(IList<string> captions, string duration)
+        {
+            if (captions == null || captions.Count == 0) return -1;
+            string dur = (duration ?? "1h").Trim().ToLowerInvariant();
+            string[] durKeys = dur == "8h"
+                ? new[] { "8gio", "8h" }
+                : (dur == "1m" ? new[] { "1thang", "30ngay" } : new[] { "1gio", "1h" });
+
+            for (int i = 0; i < captions.Count; i++)
+            {
+                string c = string.IsNullOrWhiteSpace(captions[i]) ? "" : ModConfig.Fold(captions[i]).Replace(" ", "");
+                if (!c.Contains("bua", StringComparison.Ordinal)) continue;
+                if (c.Contains("thuong", StringComparison.Ordinal)
+                    || c.Contains("ngaunhien", StringComparison.Ordinal)
+                    || c.Contains("mienphi", StringComparison.Ordinal)
+                    || c.Contains("free", StringComparison.Ordinal)
+                    || c.Contains("random", StringComparison.Ordinal))
+                    continue;
+                for (int k = 0; k < durKeys.Length; k++)
+                    if (c.Contains(durKeys[k], StringComparison.Ordinal))
+                        return i;
+            }
+            for (int i = 0; i < captions.Count; i++)
+            {
+                string c = string.IsNullOrWhiteSpace(captions[i]) ? "" : ModConfig.Fold(captions[i]).Replace(" ", "");
+                if (c.Contains("cuahangbua", StringComparison.Ordinal) || (c.Contains("cuahang", StringComparison.Ordinal) && c.Contains("bua", StringComparison.Ordinal)))
+                    return i;
+            }
+            return -1;
+        }
+
+        public void ResetShopState(bool hidePanels = false)
         {
             shopOpened = false;
             sellPendingIdx = -1;
             pendingDropSlot = -1;
             lastTdltBuySentAtMs = 0;
+            tdltAttemptStartAtMs = 0;
+            charmAttemptStartAtMs = 0;
+            charmCursor = 0;
+            if (hidePanels)
+            {
+                CloseShopPanels();
+                GameOps.CloseMenu();
+            }
+        }
+
+        public static sbyte ResolveShopBuyType(Char me, int itemId, sbyte fallbackType)
+        {
+            Item[][] shop = me?.arrItemShop;
+            if (shop != null)
+            {
+                for (int t = 0; t < shop.Length; t++)
+                {
+                    Item[] tab = shop[t];
+                    if (tab == null) continue;
+                    for (int i = 0; i < tab.Length; i++)
+                    {
+                        Item it = tab[i];
+                        if (it?.template == null || it.template.id != itemId) continue;
+                        if (it.isBuySpec || it.buySpec > 0) return 3;
+                        if (fallbackType == 0)
+                        {
+                            if (it.buyCoin > 0) return 0;
+                            if (it.buyGold > 0) return 1;
+                        }
+                        else
+                        {
+                            if (it.buyGold > 0) return 1;
+                            if (it.buyCoin > 0) return 0;
+                        }
+                        return fallbackType;
+                    }
+                }
+            }
+            return fallbackType;
+        }
+
+        public static int TotalGems(Char me)
+            => me == null ? 0 : System.Math.Max(0, me.luong) + System.Math.Max(0, me.luongKhoa);
+
+        public static bool IsTdltItemId(int itemId)
+            => itemId == UpSmProConfig.ItemTdlt || itemId == UpSmProConfig.ItemTdlt2 || itemId == UpSmProConfig.ItemTdlt3;
+
+        public static int FindAnyTdltBagIndex(int preferredId)
+        {
+            if (preferredId > 0)
+            {
+                int pref = GameOps.FindBagIndexByTemplate(preferredId);
+                if (pref >= 0) return pref;
+            }
+            int[] fallbacks = { UpSmProConfig.ItemTdlt, UpSmProConfig.ItemTdlt2, UpSmProConfig.ItemTdlt3 };
+            for (int i = 0; i < fallbacks.Length; i++)
+            {
+                if (fallbacks[i] == preferredId) continue;
+                int idx = GameOps.FindBagIndexByTemplate(fallbacks[i]);
+                if (idx >= 0) return idx;
+            }
+            return -1;
+        }
+
+        private void LatchTdltGemFail(Char me, long nowMs, long backoffMs)
+        {
+            tdltRetryAfterMs = nowMs + backoffMs;
+            if (me != null) { tdltFailLuong = me.luong; tdltFailLuongKhoa = me.luongKhoa; }
+        }
+
+        public void ClearTdltFailBackoff()
+        {
+            tdltRetryAfterMs = 0;
+            tdltFailLuong = -1;
+            tdltFailLuongKhoa = -1;
+        }
+
+        public void ClearCharmBackoff()
+        {
+            charmBlockedUntilMs = 0;
+            lastCharmBoughtAtMs = 0;
+        }
+
+        public void OnServerText(string text, long nowMs)
+        {
+            if (!UpSmProKilisZone.IsShopBlockedMessage(text)) return;
+            if (tdltAttemptStartAtMs > 0)
+            {
+                LatchTdltGemFail(GameOps.Me, nowMs, GemFailBackoffMs);
+                ResetShopState(hidePanels: true);
+            }
+            if (charmAttemptStartAtMs > 0)
+            {
+                charmBlockedUntilMs = nowMs + GemFailBackoffMs;
+                lastCharmBoughtAtMs = nowMs;
+                ResetShopState(hidePanels: true);
+            }
         }
 
         public bool HandleItemRequest(sbyte itemAction, sbyte where, sbyte index, UpSmProConfig cfg, long nowMs)
@@ -220,17 +391,19 @@ namespace Mod.UpSmPro
         {
             if (me == null) return BagShopTask.None;
 
-            // Dùng TĐLT có sẵn trong túi trước khi đi mua (giãn 2.5s chống cắn 2 cái liên tiếp)
+            // Dùng TĐLT có sẵn trong túi (tôn trọng UseTdltIfHave, hỗ trợ đủ 521/1523/1524, giãn 2.5s chống cắn trùng)
             if (cfg.TrainMode == "tdlt" && !tdltActive)
             {
+                if (tdltFailLuong >= 0 && (me.luong > tdltFailLuong || me.luongKhoa > tdltFailLuongKhoa))
+                    ClearTdltFailBackoff();
                 if (nowMs - lastTdltUseAtMs < 2500L) return BagShopTask.None;
-                int idx = GameOps.FindBagIndexByTemplate(cfg.TdltItemId);
+                int idx = FindAnyTdltBagIndex(cfg.TdltItemId);
                 if (idx >= 0)
                 {
-                    if (GameOps.UseBagItem(idx)) lastTdltUseAtMs = nowMs;
+                    if (cfg.UseTdltIfHave && GameOps.UseBagItem(idx)) lastTdltUseAtMs = nowMs;
                     return BagShopTask.None;
                 }
-                if (cfg.AutoBuyTdlt && nowMs - lastTdltBuyFailAtMs >= 60_000L && (me.luong >= 1 || me.luongKhoa >= 1))
+                if (cfg.AutoBuyTdlt && nowMs >= tdltRetryAfterMs && TotalGems(me) >= 1 && GameOps.FreeBagSlots() > 0)
                     return BagShopTask.BuyTdlt;
             }
 
@@ -238,8 +411,9 @@ namespace Mod.UpSmPro
                 return BagShopTask.BuyGoldBar;
 
             if (cfg.AutoBuyCharm && cfg.CharmItemIds != null && cfg.CharmItemIds.Count > 0
+                && nowMs >= charmBlockedUntilMs
                 && (me.luong >= 2 || me.luongKhoa >= 2)
-                && nowMs - lastCharmBoughtAtMs >= 3_500_000L)
+                && (lastCharmBoughtAtMs == 0L || nowMs - lastCharmBoughtAtMs >= 3_500_000L))
                 return BagShopTask.BuyCharm;
 
             if (cfg.AutoStoreHouse && GameOps.FreeBagSlots() <= 2 && FindStorableBagIndex(me, cfg) >= 0)
@@ -259,11 +433,11 @@ namespace Mod.UpSmPro
             switch (task)
             {
                 case BagShopTask.BuyTdlt:
-                    return StepBuyAtSanta(cfg.TdltItemId, "Mua TĐLT", nowMs, out statusText);
+                    return StepBuyAtSanta(me, cfg.TdltItemId, "Mua TĐLT", nowMs, out statusText);
 
                 case BagShopTask.BuyGoldBar:
-                    if (me.xu < cfg.GoldBarThreshold) { ResetShopState(); return true; }
-                    return StepBuyAtSanta(UpSmProConfig.ItemGoldBar, "Mua Thỏi Vàng", nowMs, out statusText);
+                    if (me.xu < cfg.GoldBarThreshold) { ResetShopState(hidePanels: true); return true; }
+                    return StepBuyAtSanta(me, UpSmProConfig.ItemGoldBar, "Mua Thỏi Vàng", nowMs, out statusText);
 
                 case BagShopTask.BuyCharm:
                     return StepBuyCharmAtBaHatMit(me, cfg, nowMs, out statusText);
@@ -279,39 +453,62 @@ namespace Mod.UpSmPro
             }
         }
 
-        private bool StepBuyAtSanta(int itemId, string label, long nowMs, out string statusText)
+        private bool StepBuyAtSanta(Char me, int itemId, string label, long nowMs, out string statusText)
         {
             statusText = label;
+            bool isTdlt = IsTdltItemId(itemId);
+            if (isTdlt)
+            {
+                if (tdltRetryAfterMs > nowMs) { ResetShopState(hidePanels: true); return true; }
+                int existing = FindAnyTdltBagIndex(itemId);
+                if (existing >= 0)
+                {
+                    if (GameOps.UseBagItem(existing)) lastTdltUseAtMs = nowMs;
+                    ClearTdltFailBackoff();
+                    ResetShopState(hidePanels: true);
+                    return true;
+                }
+                if (TotalGems(me) < 1 || GameOps.FreeBagSlots() <= 0)
+                {
+                    LatchTdltGemFail(me, nowMs, GemFailBackoffMs);
+                    ResetShopState(hidePanels: true);
+                    return true;
+                }
+            }
             if (TileMap.mapID != SantaMapId)
             {
                 ResetShopState();
                 MapRouter.Instance.GoTo(SantaMapId);
                 return false;
             }
+            if (isTdlt)
+            {
+                if (tdltAttemptStartAtMs == 0) tdltAttemptStartAtMs = nowMs;
+                if (nowMs - tdltAttemptStartAtMs >= 25_000L)
+                {
+                    LatchTdltGemFail(me, nowMs, 60_000L);
+                    ResetShopState(hidePanels: true);
+                    return true;
+                }
+            }
             if (nowMs - lastShopActionAtMs < 650L) return false;
 
             if (shopOpened)
             {
-                if (itemId == UpSmProConfig.ItemTdlt)
+                if (isTdlt)
                 {
-                    int idxNow = GameOps.FindBagIndexByTemplate(itemId);
-                    if (idxNow >= 0)
-                    {
-                        if (GameOps.UseBagItem(idxNow)) lastTdltUseAtMs = nowMs;
-                        ResetShopState();
-                        return true;
-                    }
                     if (lastTdltBuySentAtMs > 0)
                     {
-                        if (nowMs - lastTdltBuySentAtMs < 2200L) return false;
-                        lastTdltBuyFailAtMs = nowMs;
-                        ResetShopState();
+                        if (nowMs - lastTdltBuySentAtMs < 2500L) return false;
+                        LatchTdltGemFail(me, nowMs, GemFailBackoffMs);
+                        ResetShopState(hidePanels: true);
                         return true;
                     }
                     lastTdltBuySentAtMs = nowMs;
                 }
                 lastShopActionAtMs = nowMs;
-                Service.gI().buyItem(3, itemId, 1);
+                sbyte buyType = ResolveShopBuyType(me, itemId, isTdlt ? (sbyte)1 : (sbyte)0);
+                Service.gI().buyItem(buyType, itemId, 0);
                 return false;
             }
 
@@ -332,6 +529,7 @@ namespace Mod.UpSmPro
         private bool StepBuyCharmAtBaHatMit(Char me, UpSmProConfig cfg, long nowMs, out string statusText)
         {
             statusText = $"Mua Bùa ({cfg.CharmDuration})";
+            if (charmBlockedUntilMs > nowMs) { ResetShopState(hidePanels: true); return true; }
             int map = BaHatMitMapForGender(me.cgender);
             if (TileMap.mapID != map)
             {
@@ -339,29 +537,41 @@ namespace Mod.UpSmPro
                 MapRouter.Instance.GoTo(map);
                 return false;
             }
+            if (charmAttemptStartAtMs == 0) charmAttemptStartAtMs = nowMs;
+            if (nowMs - charmAttemptStartAtMs >= 25_000L)
+            {
+                lastCharmBoughtAtMs = nowMs;
+                charmBlockedUntilMs = nowMs + 60_000L;
+                ResetShopState(hidePanels: true);
+                return true;
+            }
             if (nowMs - lastShopActionAtMs < 650L) return false;
 
             if (shopOpened)
             {
                 if (charmCursor >= cfg.CharmItemIds.Count)
                 {
-                    charmCursor = 0;
                     lastCharmBoughtAtMs = nowMs;
-                    ResetShopState();
+                    ResetShopState(hidePanels: true);
                     return true;
                 }
                 lastShopActionAtMs = nowMs;
-                Service.gI().buyItem(3, cfg.CharmItemIds[charmCursor], 1);
+                int cid = cfg.CharmItemIds[charmCursor];
+                sbyte buyType = ResolveShopBuyType(me, cid, 1);
+                Service.gI().buyItem(buyType, cid, 0);
                 charmCursor++;
                 return false;
             }
 
-            if (GameCanvas.menu != null && GameCanvas.menu.showMenu)
+            if (GameCanvas.menu != null && GameCanvas.menu.showMenu && GameCanvas.menu.menuItems != null)
             {
                 lastShopActionAtMs = nowMs;
-                string hint = cfg.CharmDuration == "8h" ? "8 gio" : (cfg.CharmDuration == "1m" ? "1 thang" : "1 gio");
-                if (!GameOps.SelectMenuContains("cua hang bua", "bua", hint))
-                    GameOps.SelectMenuIndex(0);
+                var caps = new List<string>(GameCanvas.menu.menuItems.size());
+                for (int i = 0; i < GameCanvas.menu.menuItems.size(); i++)
+                    caps.Add(GameOps.GetCommandText(GameCanvas.menu.menuItems.elementAt(i) as Command));
+                int idx = FindCharmMenuIndex(caps, cfg.CharmDuration);
+                if (idx >= 0) GameOps.SelectMenuIndex(idx);
+                else GameOps.CloseMenu();
                 return false;
             }
 
@@ -409,7 +619,7 @@ namespace Mod.UpSmPro
             }
 
             int idx = FindTrashBagIndex(me, cfg);
-            if (idx < 0) { ResetShopState(); return true; }
+            if (idx < 0) { ResetShopState(hidePanels: true); return true; }
 
             if (shopOpened)
             {
@@ -457,7 +667,7 @@ namespace Mod.UpSmPro
                 || tplId == UpSmProConfig.ItemPorata2
                 || tplId == UpSmProConfig.ItemPorata3
                 || tplId == UpSmProConfig.ItemGoldBar
-                || tplId == UpSmProConfig.ItemTdlt
+                || IsTdltItemId(tplId)
                 || tplId == UpSmProConfig.ItemNhoTim
                 || tplId == UpSmProConfig.ItemNhoXanh
                 || tplId == 193

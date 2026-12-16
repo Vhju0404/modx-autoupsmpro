@@ -67,12 +67,18 @@ namespace Mod.UpSmPro
 
         public override void OnDialog(string text)
         {
-            engine.ReportMaintenanceIfDetected(text, Environment.TickCount64);
+            long nowMs = Environment.TickCount64;
+            engine.ReportMaintenanceIfDetected(text, nowMs);
+            engine.KilisZone.OnServerText(text, nowMs);
+            engine.ShopBag.OnServerText(text, nowMs);
         }
 
         public override void OnServerInfo(string text)
         {
-            engine.ReportMaintenanceIfDetected(text, Environment.TickCount64);
+            long nowMs = Environment.TickCount64;
+            engine.ReportMaintenanceIfDetected(text, nowMs);
+            engine.KilisZone.OnServerText(text, nowMs);
+            engine.ShopBag.OnServerText(text, nowMs);
         }
 
         public override void OnZoneListReceived()
@@ -178,7 +184,19 @@ namespace Mod.UpSmPro
                             {
                                 int oldMap = engine.Goback.ResolveTargetMap(engine.Config);
                                 int oldZone = engine.Goback.ResolveTargetZone(engine.Config);
+                                int oldKilis = engine.Config.KilisAmuletMinutes;
+                                bool oldBuyTdlt = engine.Config.AutoBuyTdlt;
+                                int oldTdltId = engine.Config.TdltItemId;
+                                bool oldBuyCharm = engine.Config.AutoBuyCharm;
+                                string oldCharmDur = engine.Config.CharmDuration ?? "";
+                                int oldCharmCnt = engine.Config.CharmItemIds?.Count ?? 0;
                                 engine.Config.ApplyWrapper(data);
+                                if (engine.Config.KilisAmuletMinutes != oldKilis)
+                                    engine.KilisZone.ClearFailBackoff();
+                                if (engine.Config.AutoBuyTdlt != oldBuyTdlt || engine.Config.TdltItemId != oldTdltId)
+                                    engine.ShopBag.ClearTdltFailBackoff();
+                                if (engine.Config.AutoBuyCharm != oldBuyCharm || (engine.Config.CharmDuration ?? "") != oldCharmDur || (engine.Config.CharmItemIds?.Count ?? 0) != oldCharmCnt)
+                                    engine.ShopBag.ClearCharmBackoff();
                                 int newMap = engine.Goback.ResolveTargetMap(engine.Config);
                                 int newZone = engine.Goback.ResolveTargetZone(engine.Config);
                                 if (newMap != oldMap || newZone != oldZone)

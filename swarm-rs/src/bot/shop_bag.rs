@@ -5,7 +5,7 @@ use crate::bot::combat::{is_skh_slot, item_star_count};
 use crate::bot::goback::GobackState;
 use crate::bot::profile::{
     TrainProfile, ITEM_GOLD_BAR, ITEM_NHO_TIM, ITEM_NHO_XANH, ITEM_PORATA_1, ITEM_PORATA_2,
-    ITEM_PORATA_3, ITEM_TDLT,
+    ITEM_PORATA_3, ITEM_TDLT, ITEM_TDLT_2, ITEM_TDLT_3,
 };
 use crate::proto::codec::Packet;
 use crate::proto::tx;
@@ -17,6 +17,7 @@ use crate::world::xmap::Navigator;
 pub const SANTA_MAP_ID: u16 = 5;
 pub const SANTA_NPC_ID: i8 = 39;
 pub const BA_HAT_MIT_NPC_ID: i8 = 21;
+pub const GEM_FAIL_BACKOFF_MS: i64 = 1_800_000; // 30 phút (tự mở sớm ngay khi luong/luong_khoa tăng)
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BagShopTask {
@@ -36,7 +37,13 @@ pub struct ShopBagRunner {
     last_potential_ms: i64,
     last_shop_act_ms: i64,
     last_charm_bought_ms: i64,
-    last_tdlt_fail_ms: i64,
+    charm_attempt_start_ms: i64,
+    charm_blocked_until_ms: i64,
+    last_tdlt_use_ms: i64,
+    tdlt_buy_sent_ms: i64,
+    tdlt_attempt_start_ms: i64,
+    tdlt_retry_after_ms: i64,
+    tdlt_fail_luong: Option<(i32, i32)>,
     last_fusion_use_ms: i64,
     last_drop_ms: i64,
     pending_drop_slot: Option<(i8, i64)>,
@@ -104,7 +111,7 @@ impl ShopBagRunner {
             }
         }
         // 2. Xin đậu bang khi cạn đậu
-        if p.auto_ask_clan_bean && st.has_clan() && !st.has_bean_in_bag() && now_ms - self.last_clan_ask_ms >= 305_000 {
+        if p.auto_ask_clan_bean && st.has_clan() && !st.has_bean_in_bag() && (self.last_clan_ask_ms == 0 || now_ms - self.last_clan_ask_ms >= 305_000) {
             self.last_clan_ask_ms = now_ms;
             out_pkts.push(tx::clan_ask_bean());
         }
@@ -211,6 +218,38 @@ impl ShopBagRunner {
         }
     }
 
+    pub fn clear_tdlt_fail_backoff(&mut self) {
+        self.tdlt_retry_after_ms = 0;
+        self.tdlt_fail_luong = None;
+    }
+
+    pub fn clear_charm_backoff(&mut self) {
+        self.charm_blocked_until_ms = 0;
+        self.last_charm_bought_ms = 0;
+    }
+
+    pub fn on_server_text(&mut self, text: &str, st: &SessionState, now_ms: i64) {
+        if !crate::bot::kilis_zone::is_shop_blocked_msg(text) {
+            return;
+        }
+        if self.tdlt_attempt_start_ms > 0 {
+            self.latch_tdlt_fail(st, now_ms, GEM_FAIL_BACKOFF_MS);
+            self.tdlt_buy_sent_ms = 0;
+            self.tdlt_attempt_start_ms = 0;
+        }
+        if self.charm_attempt_start_ms > 0 {
+            self.charm_blocked_until_ms = now_ms + GEM_FAIL_BACKOFF_MS;
+            self.last_charm_bought_ms = now_ms;
+            self.charm_attempt_start_ms = 0;
+            self.charm_cursor = 0;
+        }
+    }
+
+    fn latch_tdlt_fail(&mut self, st: &SessionState, now_ms: i64, backoff_ms: i64) {
+        self.tdlt_retry_after_ms = now_ms + backoff_ms;
+        self.tdlt_fail_luong = Some((st.luong, st.luong_khoa));
+    }
+
     pub fn detect_task(
         &mut self,
         st: &SessionState,
@@ -221,11 +260,23 @@ impl ShopBagRunner {
         out_pkts: &mut Vec<Packet>,
     ) -> BagShopTask {
         if p.train_mode == "tdlt" && !tdlt_active {
-            if let Some(slot) = find_bag_slot(st, p.tdlt_item_id) {
-                out_pkts.push(tx::use_item(0, 1, slot, -1));
+            if let Some((fl, flk)) = self.tdlt_fail_luong {
+                if st.luong > fl || st.luong_khoa > flk {
+                    self.tdlt_fail_luong = None;
+                    self.tdlt_retry_after_ms = 0;
+                }
+            }
+            if self.last_tdlt_use_ms > 0 && now_ms - self.last_tdlt_use_ms < 2500 {
                 return BagShopTask::None;
             }
-            if p.auto_buy_tdlt && now_ms - self.last_tdlt_fail_ms >= 60_000 && (st.luong >= 1 || st.luong_khoa >= 1) {
+            if let Some(slot) = find_any_tdlt_slot(st, p.tdlt_item_id) {
+                if p.use_tdlt_if_have {
+                    self.last_tdlt_use_ms = now_ms;
+                    out_pkts.push(tx::use_item(0, 1, slot, -1));
+                }
+                return BagShopTask::None;
+            }
+            if p.auto_buy_tdlt && now_ms >= self.tdlt_retry_after_ms && total_gems(st) >= 1 && st.free_bag_slots() > 0 {
                 return BagShopTask::BuyTdlt;
             }
         }
@@ -234,8 +285,9 @@ impl ShopBagRunner {
         }
         if p.auto_buy_charm
             && !p.charm_item_ids.is_empty()
+            && now_ms >= self.charm_blocked_until_ms
             && (st.luong >= 2 || st.luong_khoa >= 2)
-            && now_ms - self.last_charm_bought_ms >= 3_500_000
+            && (self.last_charm_bought_ms == 0 || now_ms - self.last_charm_bought_ms >= 3_500_000)
         {
             return BagShopTask::BuyCharm;
         }
@@ -283,27 +335,70 @@ impl ShopBagRunner {
         now_ms: i64,
         out_pkts: &mut Vec<Packet>,
     ) -> (bool, String) {
-        let lbl = if item_id == ITEM_TDLT { "Mua TĐLT" } else { "Mua Thỏi Vàng" }.to_string();
+        let lbl = if is_tdlt_item_id(item_id) { "Mua TĐLT" } else { "Mua Thỏi Vàng" }.to_string();
+        if use_after {
+            if self.tdlt_retry_after_ms > now_ms {
+                st.shop_open = false;
+                self.tdlt_buy_sent_ms = 0;
+                self.tdlt_attempt_start_ms = 0;
+                return (true, lbl);
+            }
+            if let Some(slot) = find_any_tdlt_slot(st, item_id) {
+                self.last_tdlt_use_ms = now_ms;
+                self.tdlt_fail_luong = None;
+                self.tdlt_retry_after_ms = 0;
+                self.tdlt_buy_sent_ms = 0;
+                self.tdlt_attempt_start_ms = 0;
+                st.shop_open = false;
+                out_pkts.push(tx::use_item(0, 1, slot, -1));
+                return (true, lbl);
+            }
+            if total_gems(st) < 1 || st.free_bag_slots() == 0 {
+                self.latch_tdlt_fail(st, now_ms, GEM_FAIL_BACKOFF_MS);
+                self.tdlt_buy_sent_ms = 0;
+                self.tdlt_attempt_start_ms = 0;
+                st.shop_open = false;
+                return (true, lbl);
+            }
+        }
         if st.map_id != SANTA_MAP_ID {
             st.shop_open = false;
+            self.tdlt_buy_sent_ms = 0;
+            self.tdlt_attempt_start_ms = 0;
             nav.goto(SANTA_MAP_ID, st.map_id);
             return (false, format!("Đi Santa ({})", lbl));
+        }
+        if use_after {
+            if self.tdlt_attempt_start_ms == 0 {
+                self.tdlt_attempt_start_ms = now_ms;
+            } else if now_ms - self.tdlt_attempt_start_ms >= 25_000 {
+                self.latch_tdlt_fail(st, now_ms, 60_000);
+                self.tdlt_buy_sent_ms = 0;
+                self.tdlt_attempt_start_ms = 0;
+                st.shop_open = false;
+                return (true, lbl);
+            }
         }
         if now_ms - self.last_shop_act_ms < 650 {
             return (false, lbl);
         }
         if st.shop_open {
-            self.last_shop_act_ms = now_ms;
-            out_pkts.push(tx::buy_item(3, item_id, 1));
             if use_after {
-                if let Some(slot) = find_bag_slot(st, item_id) {
-                    out_pkts.push(tx::use_item(0, 1, slot, -1));
-                } else {
-                    self.last_tdlt_fail_ms = now_ms;
+                if self.tdlt_buy_sent_ms > 0 {
+                    if now_ms - self.tdlt_buy_sent_ms < 2500 {
+                        return (false, lbl);
+                    }
+                    self.latch_tdlt_fail(st, now_ms, GEM_FAIL_BACKOFF_MS);
+                    self.tdlt_buy_sent_ms = 0;
+                    self.tdlt_attempt_start_ms = 0;
+                    st.shop_open = false;
+                    return (true, lbl);
                 }
-                st.shop_open = false;
-                return (true, lbl);
+                self.tdlt_buy_sent_ms = now_ms;
             }
+            self.last_shop_act_ms = now_ms;
+            let btype = resolve_shop_buy_type(st, item_id, if use_after { 1 } else { 0 });
+            out_pkts.push(tx::buy_item(btype, item_id, 0));
             return (false, lbl);
         }
         if let Some(menu) = st.menu.take() {
@@ -335,11 +430,29 @@ impl ShopBagRunner {
         out_pkts: &mut Vec<Packet>,
     ) -> (bool, String) {
         let lbl = format!("Mua Bùa ({})", p.charm_duration);
+        if self.charm_blocked_until_ms > now_ms {
+            st.shop_open = false;
+            self.charm_attempt_start_ms = 0;
+            self.charm_cursor = 0;
+            return (true, lbl);
+        }
         let map = Self::ba_hat_mit_map(st.gender);
         if st.map_id != map {
             st.shop_open = false;
+            self.charm_attempt_start_ms = 0;
+            self.charm_cursor = 0;
             nav.goto(map, st.map_id);
             return (false, lbl);
+        }
+        if self.charm_attempt_start_ms == 0 {
+            self.charm_attempt_start_ms = now_ms;
+        } else if now_ms - self.charm_attempt_start_ms >= 25_000 {
+            self.last_charm_bought_ms = now_ms;
+            self.charm_blocked_until_ms = now_ms + 60_000;
+            self.charm_attempt_start_ms = 0;
+            self.charm_cursor = 0;
+            st.shop_open = false;
+            return (true, lbl);
         }
         if now_ms - self.last_shop_act_ms < 650 {
             return (false, lbl);
@@ -347,6 +460,7 @@ impl ShopBagRunner {
         if st.shop_open {
             if self.charm_cursor >= p.charm_item_ids.len() {
                 self.charm_cursor = 0;
+                self.charm_attempt_start_ms = 0;
                 self.last_charm_bought_ms = now_ms;
                 st.shop_open = false;
                 return (true, lbl);
@@ -354,18 +468,15 @@ impl ShopBagRunner {
             let cid = p.charm_item_ids[self.charm_cursor];
             self.charm_cursor += 1;
             self.last_shop_act_ms = now_ms;
-            out_pkts.push(tx::buy_item(3, cid, 1));
+            let btype = resolve_shop_buy_type(st, cid, 1);
+            out_pkts.push(tx::buy_item(btype, cid, 0));
             return (false, lbl);
         }
         if let Some(menu) = st.menu.take() {
             self.last_shop_act_ms = now_ms;
-            let dur_hint = match p.charm_duration.as_str() {
-                "8h" => "8 gio",
-                "1m" => "1 thang",
-                _ => "1 gio",
-            };
-            let idx = find_menu_idx(&menu.options, &["cua hang bua", "bua", dur_hint]).unwrap_or(0);
-            out_pkts.push(tx::confirm_menu(menu.npc_id, idx as i8));
+            if let Some(idx) = find_charm_menu_idx(&menu.options, &p.charm_duration) {
+                out_pkts.push(tx::confirm_menu(menu.npc_id, idx as i8));
+            }
             return (false, lbl);
         }
         if let Some(npc) = st.npcs.iter().find(|n| n.template_id == BA_HAT_MIT_NPC_ID) {
@@ -460,6 +571,41 @@ impl ShopBagRunner {
     }
 }
 
+pub fn resolve_shop_buy_type(st: &SessionState, item_id: i16, fallback: i8) -> i8 {
+    if let Some(it) = st.shop_items.iter().find(|x| x.template_id == item_id) {
+        if it.is_buy_spec || it.buy_spec > 0 {
+            return 3;
+        }
+        if fallback == 0 {
+            if it.buy_coin > 0 { return 0; }
+            if it.buy_gold > 0 { return 1; }
+        } else {
+            if it.buy_gold > 0 { return 1; }
+            if it.buy_coin > 0 { return 0; }
+        }
+    }
+    fallback
+}
+
+pub fn total_gems(st: &SessionState) -> i32 {
+    st.luong.max(0).saturating_add(st.luong_khoa.max(0))
+}
+
+pub fn is_tdlt_item_id(tpl_id: i16) -> bool {
+    matches!(tpl_id, ITEM_TDLT | ITEM_TDLT_2 | ITEM_TDLT_3)
+}
+
+pub fn find_any_tdlt_slot(st: &SessionState, preferred: i16) -> Option<i8> {
+    if preferred > 0 {
+        if let Some(s) = find_bag_slot(st, preferred) {
+            return Some(s);
+        }
+    }
+    find_bag_slot(st, ITEM_TDLT)
+        .or_else(|| find_bag_slot(st, ITEM_TDLT_2))
+        .or_else(|| find_bag_slot(st, ITEM_TDLT_3))
+}
+
 pub fn find_bag_slot(st: &SessionState, template_id: i16) -> Option<i8> {
     st.bag
         .iter()
@@ -515,6 +661,8 @@ pub fn is_protected_drop_item(tpl_id: i16, item_type: i8) -> bool {
                 | ITEM_PORATA_3
                 | ITEM_GOLD_BAR
                 | ITEM_TDLT
+                | ITEM_TDLT_2
+                | ITEM_TDLT_3
                 | ITEM_NHO_TIM
                 | ITEM_NHO_XANH
                 | 193
@@ -562,6 +710,33 @@ fn find_trash_slot(st: &SessionState, p: &TrainProfile, world: &Arc<SharedWorld>
     None
 }
 
+pub fn find_charm_menu_idx(options: &[String], duration: &str) -> Option<usize> {
+    let dur_keys: &[&str] = match duration.trim().to_ascii_lowercase().as_str() {
+        "8h" => &["8gio", "8h"],
+        "1m" => &["1thang", "30ngay"],
+        _ => &["1gio", "1h"],
+    };
+    for (i, opt) in options.iter().enumerate() {
+        let c = fold_vi(opt);
+        if !c.contains("bua") {
+            continue;
+        }
+        if c.contains("thuong") || c.contains("ngaunhien") || c.contains("mienphi") || c.contains("free") || c.contains("random") {
+            continue;
+        }
+        if dur_keys.iter().any(|k| c.contains(k)) {
+            return Some(i);
+        }
+    }
+    for (i, opt) in options.iter().enumerate() {
+        let c = fold_vi(opt);
+        if c.contains("cuahangbua") || (c.contains("cuahang") && c.contains("bua")) {
+            return Some(i);
+        }
+    }
+    None
+}
+
 fn find_menu_idx(options: &[String], hints: &[&str]) -> Option<usize> {
     for h in hints {
         let needle = fold_vi(h);
@@ -575,185 +750,5 @@ fn find_menu_idx(options: &[String], hints: &[&str]) -> Option<usize> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::proto::codec::{Packet, Writer};
-    use crate::proto::rx::handle_packet;
-    use crate::state::{ItemOption, ItemSlot};
-    use crate::world::shared::ItemTemplateMeta;
-    use std::path::Path;
-
-    #[test]
-    fn potential_upgrade_batching() {
-        assert_eq!(ShopBagRunner::decide_potential("balanced", 80_000_000, 1000, 50_000, 2000, 0, 0, 0), Some((0, 100)));
-        assert_eq!(ShopBagRunner::decide_potential("sd_first", 5_000_000, 50_000, 50_000, 2000, 0, 0, 0), Some((2, 10)));
-        assert_eq!(ShopBagRunner::decide_potential("custom", 5_000_000, 200_000, 200_000, 10_000, 100_000, 100_000, 5000), None);
-    }
-
-    #[test]
-    fn porata_fusion_picks_highest_tier_and_guards_against_unfuse() {
-        let world = SharedWorld::load(Path::new("."));
-        let mut st = SessionState::default();
-        st.char_id = 777;
-        st.map_entered_ms = 1000;
-        st.is_fused = false;
-        st.bag = vec![
-            Some(ItemSlot { index_ui: 0, template_id: ITEM_PORATA_1, quantity: 1, options: vec![] }),
-            Some(ItemSlot { index_ui: 1, template_id: ITEM_PORATA_3, quantity: 1, options: vec![] }),
-        ];
-        let mut p = TrainProfile::default();
-        p.auto_fusion_porata = true;
-        let mut runner = ShopBagRunner::default();
-        let mut out = Vec::new();
-
-        // Trước 1.5s map settle -> chưa bấm
-        runner.tick_passive(&mut st, &p, &world, 2000, &mut out);
-        assert!(out.is_empty());
-
-        // Sau 1.5s -> chọn Porata C3 (slot 1), phát cmd=-43 (0, 1, 1)
-        runner.tick_passive(&mut st, &p, &world, 3000, &mut out);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].cmd, -43);
-        assert_eq!(out[0].data, vec![0, 1, 1]);
-
-        // Trong cooldown 13s -> tuyệt đối không bấm lần 2 gây tách ngược
-        out.clear();
-        runner.tick_passive(&mut st, &p, &world, 10_000, &mut out);
-        assert!(out.is_empty());
-
-        // Nhận gói cmd=125 fusion=4 -> cập nhật is_fused=true + trả lời tx::fusion(4)
-        let mut w = Writer::with_capacity(8);
-        w.write_i8(4);
-        w.write_i32(777);
-        let replies = handle_packet(&Packet { cmd: 125, data: w.into_bytes() }, &mut st, &world, 11_000);
-        assert!(st.is_fused);
-        assert_eq!(replies.len(), 1);
-        assert_eq!(replies[0].cmd, 125);
-        assert_eq!(replies[0].data, vec![4]);
-
-        // Đang hợp thể -> hết cooldown vẫn không bấm
-        runner.tick_passive(&mut st, &p, &world, 30_000, &mut out);
-        assert!(out.is_empty());
-
-        // Bị tách bất ngờ (cmd=125 fusion=1) -> tự hợp thể lại ngay sau cooldown
-        let mut w2 = Writer::with_capacity(8);
-        w2.write_i8(1);
-        w2.write_i32(777);
-        let _ = handle_packet(&Packet { cmd: 125, data: w2.into_bytes() }, &mut st, &world, 31_000);
-        assert!(!st.is_fused);
-        runner.tick_passive(&mut st, &p, &world, 32_000, &mut out);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].data, vec![0, 1, 1]);
-    }
-
-    #[test]
-    fn auto_drop_protects_valuables_and_completes_cmd_minus_43_confirm() {
-        let world = SharedWorld::load(Path::new("."));
-        {
-            let mut m = world.meta.write().unwrap();
-            m.items.insert(0, ItemTemplateMeta { id: 0, item_type: 0, gender: 0, name: "Ao".into(), str_require: 0, icon_id: 1 });
-            m.items.insert(225, ItemTemplateMeta { id: 225, item_type: 27, gender: 3, name: "Manh".into(), str_require: 0, icon_id: 2 });
-        }
-        let mut st = SessionState::default();
-        st.bag = vec![
-            Some(ItemSlot { index_ui: 0, template_id: ITEM_GOLD_BAR, quantity: 5, options: vec![] }),
-            Some(ItemSlot { index_ui: 1, template_id: 0, quantity: 1, options: vec![ItemOption { id: 127, param: 0 }] }), // SKH
-            Some(ItemSlot { index_ui: 2, template_id: 225, quantity: 3, options: vec![] }),
-        ];
-        let mut p = TrainProfile::default();
-        p.auto_drop_items = true;
-        p.drop_item_ids = vec![ITEM_GOLD_BAR, 0, 225];
-        let mut runner = ShopBagRunner::default();
-        let mut out = Vec::new();
-
-        // Unsolicited cmd=-43 khi bot KHÔNG phát lệnh vứt (hoặc sai slot/where=0) -> tuyệt đối không bấm YES mù!
-        st.pending_drop_confirm = Some((1, 0, 2));
-        runner.tick_passive(&mut st, &p, &world, 1500, &mut out);
-        assert!(out.is_empty(), "must ignore unsolicited cmd=-43 where=0");
-        st.pending_drop_confirm = Some((1, 1, 2));
-        runner.tick_passive(&mut st, &p, &world, 1600, &mut out);
-        assert!(out.is_empty(), "must ignore unsolicited cmd=-43 without pending_drop_slot");
-
-        // Chỉ được phép vứt slot 2 (ID 225), bỏ qua Thỏi vàng (457) và đồ SKH (slot 1)
-        runner.tick_passive(&mut st, &p, &world, 2000, &mut out);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].cmd, -43);
-        assert_eq!(out[0].data, vec![1, 1, 2]);
-
-        // Server trả về cmd=-43 (itemAction=1, where=1, index=2, info="...")
-        let mut w = Writer::with_capacity(16);
-        w.write_i8(1);
-        w.write_i8(1);
-        w.write_i8(2);
-        w.write_utf("Ban co muon vut?");
-        let _ = handle_packet(&Packet { cmd: -43, data: w.into_bytes() }, &mut st, &world, 2100);
-        assert_eq!(st.pending_drop_confirm, Some((1, 1, 2)));
-
-        // Tick kế tiếp tự gửi xác nhận type=2 (vứt)
-        out.clear();
-        runner.tick_passive(&mut st, &p, &world, 2200, &mut out);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].cmd, -43);
-        assert_eq!(out[0].data, vec![2, 1, 2]);
-    }
-
-    #[test]
-    fn auto_use_items_respects_buff_icon_and_interval() {
-        let world = SharedWorld::load(Path::new("."));
-        {
-            let mut m = world.meta.write().unwrap();
-            m.items.insert(381, ItemTemplateMeta { id: 381, item_type: 29, gender: 3, name: "Cuong No".into(), str_require: 0, icon_id: 2754 });
-            m.items.insert(999, ItemTemplateMeta { id: 999, item_type: 27, gender: 3, name: "NoIcon".into(), str_require: 0, icon_id: -1 });
-        }
-        let mut st = SessionState::default();
-        st.map_entered_ms = 1000;
-        st.bag = vec![
-            Some(ItemSlot { index_ui: 0, template_id: ITEM_PORATA_1, quantity: 1, options: vec![] }),
-            Some(ItemSlot { index_ui: 1, template_id: 381, quantity: 5, options: vec![] }),
-            Some(ItemSlot { index_ui: 2, template_id: 999, quantity: 5, options: vec![] }),
-        ];
-        let mut p = TrainProfile::default();
-        p.auto_use_items = true;
-        p.use_item_ids = vec![ITEM_PORATA_1, 381, 999];
-        p.use_item_interval_sec = 30;
-        let mut runner = ShopBagRunner::default();
-        let mut out = Vec::new();
-
-        // Lần đầu: bỏ qua Porata (454), dùng 381 (slot 1)
-        runner.tick_passive(&mut st, &p, &world, 3000, &mut out);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].data, vec![0, 1, 1]);
-
-        // Server bật icon buff 2754 tới 60_000ms -> lượt sau dùng tiếp 999 (slot 2), không dùng lại 381
-        st.item_times.insert(2754, 60_000);
-        out.clear();
-        runner.tick_passive(&mut st, &p, &world, 4000, &mut out);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].data, vec![0, 1, 2]);
-
-        // Khi buff 2754 còn hạn -> không dùng gì
-        out.clear();
-        runner.tick_passive(&mut st, &p, &world, 20_000, &mut out);
-        assert!(out.is_empty());
-
-        // Khi 999 đủ chu kỳ 30s (34_000ms) -> dùng lại 999; 381 vẫn đang có buff nên chưa dùng
-        runner.tick_passive(&mut st, &p, &world, 34_500, &mut out);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].data, vec![0, 1, 2]);
-
-        // Khi buff 2754 hết hạn (61_000ms) -> dùng lại 381 ngay lập tức
-        out.clear();
-        runner.tick_passive(&mut st, &p, &world, 61_000, &mut out);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].data, vec![0, 1, 1]);
-
-        // Nếu gói re-buff 61_000ms bị rớt (buff 2754 vẫn không lên) -> thử lại sau 15s (76_000ms), KHÔNG ngủ đông 10 phút!
-        p.use_item_interval_sec = 600;
-        out.clear();
-        runner.tick_passive(&mut st, &p, &world, 70_000, &mut out);
-        assert!(out.is_empty());
-        runner.tick_passive(&mut st, &p, &world, 76_500, &mut out);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].data, vec![0, 1, 1]);
-    }
-}
+#[path = "shop_bag_tests.rs"]
+mod tests;
