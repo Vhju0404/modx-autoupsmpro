@@ -103,10 +103,14 @@ namespace Mod.UpSmPro
             for (int i = 0; i < GameScr.vCharInMap.size(); i++)
             {
                 if (GameScr.vCharInMap.elementAt(i) is not Char other) continue;
-                if (me != null && other.charID == me.charID) continue;
+                if (other.isDie || other.cHP <= 0) continue;
+                if (me != null && (other.charID == me.charID || other.charID == -me.charID)) continue;
                 string nm = other.cName ?? "";
-                if (other.charID < 0 || nm.StartsWith("$", StringComparison.Ordinal) || nm.StartsWith("#", StringComparison.Ordinal)) continue;
-                count++;
+                if (other.charID > 0) { count++; continue; }
+                // Đệ tử người khác đang farm khu (-100M < charID < 0, tên bắt đầu bằng '$'/'#', không phải NPC sự kiện -1B)
+                if (other.charID > -100_000_000 && other.cTypePk != 5
+                    && (nm.StartsWith("$", StringComparison.Ordinal) || nm.StartsWith("#", StringComparison.Ordinal)))
+                    count++;
             }
             return count;
         }
@@ -129,7 +133,11 @@ namespace Mod.UpSmPro
                 int cap = (gs.maxPlayer != null && i < gs.maxPlayer.Length) ? gs.maxPlayer[i] : 15;
                 if (players >= cap) continue;
                 if (maxPlayers > 0 && players >= maxPlayers) continue;
-                if (players < bestCount) { bestCount = players; bestZone = z; }
+                if (players < bestCount || (players == bestCount && bestZone == 0 && z > 0))
+                {
+                    bestCount = players;
+                    bestZone = z;
+                }
             }
             return bestZone;
         }

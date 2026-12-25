@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
-	"auto-up-sm-pro/internal/desktop"
 	"auto-up-sm-pro/internal/model"
 	"auto-up-sm-pro/internal/socket"
 )
@@ -16,29 +16,22 @@ func (m *Manager) handleHello(accountID, username string, pid int, sig string) {
 		return
 	}
 	m.mu.Lock()
+	if !m.desiredRun[accountID] && time.Now().Before(m.stoppedUntil[accountID]) {
+		m.mu.Unlock()
+		return
+	}
 	rt := m.getOrCreateRuntimeLocked(accountID)
 	rt.Connected = true
 	rt.Status = "running"
-	if pid > 0 && rt.RunningMode != "headless" {
+	if pid > 0 && rt.PID == 0 {
 		rt.PID = pid
 	}
 	rt.LastHeartbeat = model.NowUnixMs()
-	hwnd := rt.HWND
-	if hwnd == 0 && rt.RunningMode != "headless" && rt.PID > 0 {
-		hwnd = desktop.FindMainWindowByPID(rt.PID)
-		rt.HWND = hwnd
-	}
 	m.mu.Unlock()
 
 	m.SendConfigSyncTo(accountID)
 	m.SendActiveBossAlertsTo(accountID)
-
-	cfg := m.store.GetSettings()
-	if hwnd != 0 {
-		sv, _ := m.store.GetServerByID(acc.Server)
-		desktop.SetWindowTitle(hwnd, m.windowTitleForAccount(acc, sv, cfg.PrivacyMode))
-		m.ScheduleAutoArrange()
-	}
+	_ = acc
 	m.emitState()
 }
 
@@ -47,6 +40,10 @@ func (m *Manager) handleTelemetry(accountID string, t socket.TelemetryPayload) {
 	cfg := m.store.GetSettings()
 
 	m.mu.Lock()
+	if !m.desiredRun[accountID] && time.Now().Before(m.stoppedUntil[accountID]) {
+		m.mu.Unlock()
+		return
+	}
 	rt := m.getOrCreateRuntimeLocked(accountID)
 	prevMap, prevZone := rt.MapID, rt.ZoneID
 	rt.Connected = true
@@ -72,6 +69,8 @@ func (m *Manager) handleTelemetry(accountID string, t socket.TelemetryPayload) {
 	rt.Gold = t.Gold
 	rt.GoldBars = t.GoldBars
 	rt.Gems = t.Gems
+	rt.Luong = t.Luong
+	rt.LuongKhoa = t.LuongKhoa
 	rt.BagFree = t.BagFree
 	rt.BagMax = t.BagMax
 	rt.TdltActive = t.TdltActive
@@ -116,6 +115,9 @@ func (m *Manager) handleTelemetry(accountID string, t socket.TelemetryPayload) {
 	rt.LastHeartbeat = model.NowUnixMs()
 	m.mu.Unlock()
 
+	if t.MapID >= 0 {
+		m.maybeAutoOpenRelay(accountID)
+	}
 	if prevMap != t.MapID || prevZone != t.ZoneID {
 		m.checkZoneCollision(accountID)
 	}
@@ -203,6 +205,21 @@ func (m *Manager) handleEvent(accountID string, e socket.EventPayload) {
 
 	case "server_maintenance":
 		m.RecordServerMaintenance(accountID, e.Message)
+
+	case "relay_ready":
+		go m.handleRelayReady(accountID, e.Message)
+
+	case "relay_detached":
+		go m.handleRelayDetached(accountID)
+
+	case "captcha_result":
+		msg := strings.ToLower(strings.TrimSpace(e.Message))
+		if msg == "ok" || msg == "true" {
+			m.ReportCaptchaOutcome(accountID, true)
+		} else if msg == "wrong" || msg == "false" {
+			m.ReportCaptchaOutcome(accountID, false)
+		}
+		return
 
 	case "stuck", "error":
 		m.mu.Lock()

@@ -109,13 +109,16 @@ window.TAB_ACCOUNTS = {
           <td>
             <div class="action-mini-group">
               ${!running
-                ? `<button class="btn-xs ok" title="Chạy hiện (.NET)" onclick="TAB_ACCOUNTS.startOne('${a.id}',false)">👁</button>
+                ? `<button class="btn-xs ok" title="Chạy hiện (Pure Rust 30 FPS)" onclick="TAB_ACCOUNTS.startOne('${a.id}',false)">👁</button>
                    <button class="btn-xs ok" title="Chạy ẩn (Rust IOCP)" onclick="TAB_ACCOUNTS.startOne('${a.id}',true)">👻</button>`
-                : `<button class="btn-xs" title="${rt.running_mode === "headless" ? "Chuyển sang Hiện (Soi)" : "Chuyển sang Ẩn (Rust)"}" onclick="TAB_ACCOUNTS.switchMode('${a.id}',${rt.running_mode !== "headless"})">${rt.running_mode === "headless" ? "👁" : "👻"}</button>
+                : `${rt.running_mode === "headless"
+                    ? `<button class="btn-xs ok" title="Mở cửa sổ xem 30 FPS — 0ms ngắt mạng, không out game" onclick="TAB_ACCOUNTS.openSoi('${a.id}')">👁 Hiện</button>`
+                    : `<button class="btn-xs" title="Ẩn về chạy ngầm ~3MB RAM — 0ms ngắt mạng, không out game" onclick="TAB_ACCOUNTS.switchMode('${a.id}',true)">👻 Ẩn</button>`}
                    <button class="btn-xs" title="Lấy tọa độ Goback hiện tại" onclick="API.hotAction('${a.id}','capture_goback').then(()=>FMT.toast('Đã lấy vị trí Goback!','success')).catch(e=>FMT.toast(e.message,'error'))">📍</button>
                    <button class="btn-xs" title="Reset đồng hồ đo" onclick="API.hotAction('${a.id}','reset_stats').then(()=>FMT.toast('Đã reset thống kê','success'))">↺</button>
                    <button class="btn-xs" title="${rt.paused ? "Tiếp tục" : "Tạm dừng"}" onclick="API.hotAction('${a.id}','${rt.paused ? "resume" : "pause"}')">${rt.paused ? "▶" : "⏸"}</button>
                    <button class="btn-xs danger" title="Dừng" onclick="API.stopAccounts({ids:['${a.id}']})">⏹</button>`}
+              <button class="btn-xs" title="Xem chi tiết Thông Tin Úp của acc này" onclick="window.openAccountStats('${a.id}')">📊</button>
               <button class="btn-xs" title="Reset đồng hồ giờ online ngày của acc này" onclick="API.hotAction('${a.id}','reset_daily_time').then(()=>FMT.toast('Đã reset giờ ngày!','success'))">⏱</button>
               <button class="btn-xs" title="Xoay IP FlashProxy mới (0s cooldown)" onclick="API.rotateFlashAccount('${a.id}').then(r=>FMT.toast('IP mới: '+r.proxy,'success')).catch(e=>FMT.toast(e.message,'error'))">🔄</button>
               <button class="btn-xs" title="Sửa tài khoản" onclick="TAB_ACCOUNTS.editOne('${a.id}')">✎</button>
@@ -170,7 +173,11 @@ window.TAB_ACCOUNTS = {
     catch (e) { FMT.toast(e.message, "error"); }
   },
   async switchMode(id, toHeadless) {
-    try { await API.switchMode(id, toHeadless); FMT.toast(toHeadless ? "Đã chuyển sang chạy ẩn Rust" : "Đã mở tab hiện .NET", "info"); }
+    try { await API.switchMode(id, toHeadless); FMT.toast(toHeadless ? "Đã ẩn về chạy ngầm Rust (0ms ngắt mạng)" : "Đã mở cửa sổ game 30 FPS (0ms ngắt mạng)", "success"); }
+    catch (e) { FMT.toast(e.message, "error"); }
+  },
+  async openSoi(id) {
+    try { await API.openSoi(id); FMT.toast("Đang mở cửa sổ game 30 FPS (0ms ngắt mạng)...", "success"); }
     catch (e) { FMT.toast(e.message, "error"); }
   },
   async startSelected(headless) {

@@ -34,6 +34,8 @@ namespace Mod.Core
         }
         public static bool IsResetPointSettling(long nowMs)
             => lastResetPointAtMs > 0 && nowMs - lastResetPointAtMs < 350L;
+        public static bool IsRecentResetPoint(long nowMs, long windowMs = 1500L)
+            => lastResetPointAtMs > 0 && nowMs - lastResetPointAtMs < windowMs;
         public static bool IsTdltBlinkPaused(long nowMs)
             => lastResetPointAtMs > 0 && recentResetPointCount >= 2 && nowMs - lastResetPointAtMs < 8_000L;
         public static void SuspendPhysicsFor(long durationMs, long nowMs = 0)

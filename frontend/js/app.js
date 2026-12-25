@@ -4,9 +4,14 @@
     accounts: "Quản Lý Tài Khoản",
     train: "Train Mượt & Combo 27 Skill Pro",
     proxies: "Proxy Tĩnh & FlashProxy Xoay",
-    stats: "Thống Kê & Máy Tính Dự Báo Up",
+    stats: "Thông Tin Úp",
     settings: "Cài Đặt Hệ Thống, Captcha & Telegram",
     logs: "Nhật Ký Hoạt Động"
+  };
+
+  window.openAccountStats = (accountId) => {
+    if (window.TAB_STATS) TAB_STATS.selectedAccountId = accountId || "";
+    switchTab("stats");
   };
 
   function switchTab(tab) {
@@ -87,7 +92,7 @@
     document.getElementById("btnPrivacy").onclick = () =>
       API.hotAction("", "privacy").then((r) => FMT.toast(r.privacy_mode ? "Đã bật che tên tài khoản" : "Đã tắt che tên", "info"));
     document.getElementById("btnStartVisible").onclick = () =>
-      API.startAccounts({ all: true, headless: false }).then((r) => FMT.toast(`Đang mở ${r.started || 0} tab hiện (.NET)`, "success")).catch((e) => FMT.toast(e.message, "error"));
+      API.startAccounts({ all: true, headless: false }).then((r) => FMT.toast(`Đang mở ${r.started || 0} tab hiện (Pure Rust 30 FPS)`, "success")).catch((e) => FMT.toast(e.message, "error"));
     document.getElementById("btnStartHeadless").onclick = () =>
       API.startAccounts({ all: true, headless: true }).then((r) => FMT.toast(`Đang chạy ${r.started || 0} phiên ẩn (Rust IOCP)`, "success")).catch((e) => FMT.toast(e.message, "error"));
     document.getElementById("btnStopAll").onclick = () =>

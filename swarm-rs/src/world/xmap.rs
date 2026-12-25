@@ -7,7 +7,8 @@ use crate::text::fold_vi;
 use crate::world::capsule::{CapsuleNav, CapsuleStep};
 use crate::world::graph::{route_cost, EdgeKind, MapGraph, PortalSide, RouteEdge};
 pub use crate::world::nav_move::{
-    compute_portal_target, fast_nav_move_to, is_at_drop_threshold, is_inside_wp, teleport_to,
+    compute_portal_target, fast_nav_move_to, fast_nav_move_to_ex, is_at_drop_threshold,
+    is_inside_wp, teleport_to,
 };
 use crate::world::shared::{is_air_map, is_offline_map, SharedWorld};
 
@@ -146,6 +147,17 @@ impl Navigator {
         st: &mut SessionState,
         graph: &MapGraph,
         world: &SharedWorld,
+        now_ms: i64,
+    ) -> Vec<Packet> {
+        self.tick_ex(st, graph, world, true, now_ms)
+    }
+
+    pub fn tick_ex(
+        &mut self,
+        st: &mut SessionState,
+        graph: &MapGraph,
+        world: &SharedWorld,
+        allow_tdlt_blink: bool,
         now_ms: i64,
     ) -> Vec<Packet> {
         let mut out = Vec::new();
@@ -316,9 +328,9 @@ impl Navigator {
         }
 
         match edge.kind {
-            EdgeKind::Portal => self.step_portal(st, &edge, world, now_ms, &mut out),
-            EdgeKind::DropCoord => self.step_drop(st, &edge, now_ms, &mut out),
-            EdgeKind::NpcMenu => self.step_npc(st, &edge, now_ms, &mut out),
+            EdgeKind::Portal => self.step_portal(st, &edge, world, allow_tdlt_blink, now_ms, &mut out),
+            EdgeKind::DropCoord => self.step_drop(st, &edge, allow_tdlt_blink, now_ms, &mut out),
+            EdgeKind::NpcMenu => self.step_npc(st, &edge, allow_tdlt_blink, now_ms, &mut out),
         }
         out
     }
@@ -328,6 +340,7 @@ impl Navigator {
         st: &mut SessionState,
         edge: &RouteEdge,
         world: &SharedWorld,
+        allow_tdlt_blink: bool,
         now_ms: i64,
         out: &mut Vec<Packet>,
     ) {
@@ -423,7 +436,7 @@ impl Navigator {
             } else {
                 116
             };
-            let moved_done = fast_nav_move_to(st, tx, ty, false, hop_cap, now_ms, out);
+            let moved_done = fast_nav_move_to_ex(st, tx, ty, false, hop_cap, allow_tdlt_blink, now_ms, out);
             self.last_sent_x = st.cx_send;
             self.last_sent_y = st.cy_send;
             if !moved_done {
@@ -456,6 +469,7 @@ impl Navigator {
         &mut self,
         st: &mut SessionState,
         edge: &RouteEdge,
+        allow_tdlt_blink: bool,
         now_ms: i64,
         out: &mut Vec<Packet>,
     ) {
@@ -476,7 +490,7 @@ impl Navigator {
             }
             self.last_move_ms = now_ms;
             let drop_hop = if st.reset_point_count >= 1 { 48 } else { 84 };
-            let arrived = fast_nav_move_to(st, tx, move_ty, false, drop_hop, now_ms, out);
+            let arrived = fast_nav_move_to_ex(st, tx, move_ty, false, drop_hop, allow_tdlt_blink, now_ms, out);
             if !arrived && !is_at_drop_threshold(st.cx, st.cy, tx, ty, map_h, air) {
                 return;
             }
@@ -497,6 +511,7 @@ impl Navigator {
         &mut self,
         st: &mut SessionState,
         edge: &RouteEdge,
+        allow_tdlt_blink: bool,
         now_ms: i64,
         out: &mut Vec<Packet>,
     ) {
@@ -548,7 +563,7 @@ impl Navigator {
                 if now_ms - self.last_move_ms >= 125 {
                     self.last_move_ms = now_ms;
                     let hop = if st.reset_point_count >= 2 { 48 } else { 116 };
-                    fast_nav_move_to(st, npc.x, npc.y, true, hop, now_ms, out);
+                    fast_nav_move_to_ex(st, npc.x, npc.y, true, hop, allow_tdlt_blink, now_ms, out);
                 }
                 return;
             }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"auto-up-sm-pro/internal/model"
 	"auto-up-sm-pro/internal/socket"
 )
 
@@ -214,6 +215,34 @@ func (m *Manager) avoidFarmZonesForMap(accountID, server string, targetMap int) 
 	return out
 }
 
+func resolveAccountTargetFarmMap(acc model.Account, cfg model.Settings) int {
+	gbOn := cfg.GobackEnabled
+	if acc.GobackEnabled != nil {
+		gbOn = *acc.GobackEnabled
+	}
+	if gbOn {
+		if acc.GobackMapID >= 0 {
+			return acc.GobackMapID
+		}
+		if cfg.GobackMapID >= 0 {
+			return cfg.GobackMapID
+		}
+	}
+	if acc.FarmMapID >= 0 {
+		return acc.FarmMapID
+	}
+	return cfg.FarmMapID
+}
+
+func isBusyTransitFSM(state string) bool {
+	switch state {
+	case "ShopBag", "GobackHome", "NavigateFarm", "Dead", "Connecting", "LoadingMap", "Transport", "Captcha":
+		return true
+	default:
+		return false
+	}
+}
+
 func (m *Manager) checkZoneCollision(accountID string) {
 	cfg := m.store.GetSettings()
 	if !cfg.AutoSplitZones || cfg.LockZone || cfg.FarmZoneID >= 0 || m.hub == nil {
@@ -223,16 +252,22 @@ func (m *Manager) checkZoneCollision(accountID string) {
 	if !ok {
 		return
 	}
+	targetMap := resolveAccountTargetFarmMap(acc, cfg)
 	all := m.store.GetAccounts()
 
 	m.mu.Lock()
 	rt, exists := m.runtimes[accountID]
-	if !exists || !rt.Connected || rt.MapID < 0 || rt.ZoneID < 0 || isOfflineFarmMap(rt.MapID) {
+	if !exists || !rt.Connected || rt.MapID < 0 || rt.ZoneID < 0 || isOfflineFarmMap(rt.MapID) || isBusyTransitFSM(rt.FSMState) {
+		m.mu.Unlock()
+		return
+	}
+	// Chỉ tách khu khi acc đang đứng ĐÚNG map farm đích (cấm đá acc đang mua đồ tại Đảo Kamê M5 hay đang chạy Xmap/Goback!)
+	if targetMap >= 0 && rt.MapID != targetMap {
 		m.mu.Unlock()
 		return
 	}
 	myMap, myZone := rt.MapID, rt.ZoneID
-	// Gom mọi acc cùng SV + Map + Zone đang kết nối
+	// Gom mọi acc cùng SV + Map + Zone đang đứng đúng map farm đích
 	type peer struct {
 		id       string
 		username string
@@ -244,7 +279,10 @@ func (m *Manager) checkZoneCollision(accountID string) {
 			continue
 		}
 		ort, ok2 := m.runtimes[o.ID]
-		if !ok2 || !ort.Connected || ort.MapID != myMap || ort.ZoneID != myZone {
+		if !ok2 || !ort.Connected || ort.MapID != myMap || ort.ZoneID != myZone || isBusyTransitFSM(ort.FSMState) {
+			continue
+		}
+		if oTarget := resolveAccountTargetFarmMap(o, cfg); oTarget >= 0 && ort.MapID != oTarget {
 			continue
 		}
 		group = append(group, peer{id: o.ID, username: o.Username, pinned: o.FarmZoneID == myZone})

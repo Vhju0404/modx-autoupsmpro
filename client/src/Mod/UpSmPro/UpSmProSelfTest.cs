@@ -20,7 +20,7 @@ namespace Mod.UpSmPro
             check("UpSmPro pacing safe_pc (max 415ms, cd*6/5, +500ms) va turbo (max 390ms, cd*1.1)",
                 safePunch == 415 && safeLong == 1200 && safeHeal == 5500 && turboPunch == 390);
 
-            // 1b. AIMD Auto-Tuner siết ms khi dính sạch, khu đông bỏ qua 1 KS nhưng trượt >=2 liên tiếp vẫn tự nới +8ms, giữ margin qua đổi khu
+            // 1b. Balanced AIMD Auto-Tuner: khởi đầu +28ms, bỏ qua đòn thừa xác chết & 1 nhịp nhiễu đơn lẻ, nới +8ms khi trượt >=2 liên tiếp, giữ margin qua đổi khu
             var tuner = new UpSmProAutoTuner();
             long tNow = 5000;
             for (int i = 0; i < 9; i++)
@@ -29,25 +29,34 @@ namespace Mod.UpSmPro
                 tuner.OnAttackSent(tNow, tNow - 10, eff, true, true, false);
                 tNow += eff;
             }
-            long expectedTight = UpSmProAutoTuner.InitialExtraMarginMs - 5L;
+            long expectedTight = UpSmProAutoTuner.InitialExtraMarginMs - 4L;
             bool tightened = tuner.ConfirmedHits == 8 && tuner.ExtraMarginMs == expectedTight
                 && tuner.ComputeCooldownMs(17, 330, "auto") == 330L + expectedTight
                 && System.Math.Abs(tuner.AccuracyPct - 100.0) < 0.1;
+            tuner.OnAttackSent(tNow, 0, 330L + expectedTight, true, true, false, prevTargetsDead: true); // đòn thừa xác chết -> 0 phạt
+            bool corpseSafe = tuner.CorpseShots == 1 && tuner.MissedHits == 0 && tuner.ExtraMarginMs == expectedTight;
+            tNow += 330L + expectedTight;
             tuner.OnAttackSent(tNow, 0, 330L + expectedTight, true, false, false); // 1 phát KS đơn lẻ không phạt
             bool crowdedSafe = tuner.ExtraMarginMs == expectedTight;
             tNow += 330L + expectedTight;
-            tuner.OnAttackSent(tNow, 0, 330L + expectedTight, true, false, false); // trượt phát thứ 2 liên tiếp -> vẫn nới +8ms
+            tuner.OnAttackSent(tNow, 0, 330L + expectedTight, true, false, false); // trượt phát thứ 2 liên tiếp -> nới +8ms
             bool backedOff = tuner.MissedHits == 2 && tuner.ExtraMarginMs == expectedTight + 8L;
             long learned = tuner.ExtraMarginMs;
             tuner.OnZoneChange();
             bool zoneKept = tuner.ExtraMarginMs == learned;
             tuner.ExtraMarginMs = 120;
             tuner.OnZoneChange();
-            bool zoneClamped = tuner.ExtraMarginMs == 96;
+            bool zoneClamped = tuner.ExtraMarginMs == 56;
             tuner.ExtraMarginMs = UpSmProAutoTuner.MinExtraMarginMs;
-            bool clamped = tuner.ComputeCooldownMs(0, 300, "auto") == 304 && tuner.ComputeCooldownMs(7, 5000, "auto") == 5500;
-            check("UpSmProAutoTuner AIMD siet/lui theo ACK, giu margin qua doi khu va san 304ms",
-                tightened && crowdedSafe && backedOff && zoneKept && zoneClamped && clamped);
+            bool clamped = tuner.ComputeCooldownMs(0, 300, "auto") == 306 && tuner.ComputeCooldownMs(7, 5000, "auto") == 5500;
+            bool flyHelpersOk = UpSmProCombatHelper.ComputeFlyingStandX(300, 900, 1440, false) == 880
+                && UpSmProCombatHelper.ComputeFlyingStandX(880, 900, 1440, true) == 920
+                && UpSmProCombatHelper.ComputeEffectiveVerticalRange(54, true) == 20
+                && UpSmProCombatHelper.ShouldHoverKeepNudge(true, 880, 192, 880, 192, 1000, 3600)
+                && !UpSmProCombatHelper.ShouldHoverKeepNudge(false, 880, 336, 880, 336, 1000, 3600)
+                && UpSmProKilisZone.PickEmptyHopZone(new[] { 0, 1, 2 }, new[] { 0, 0, 2 }, new[] { 15, 15, 15 }, 2, null, new HashSet<int>(), 1, 0) == 1;
+            check("UpSmProAutoTuner AIMD + quai bay ±20px/hoverKeep + tranh K0",
+                tightened && corpseSafe && crowdedSafe && backedOff && zoneKept && zoneClamped && clamped && flyHelpersOk);
 
             // 2. Stats & ETA calculator
             var stats = new UpSmProStats();

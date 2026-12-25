@@ -324,13 +324,13 @@ namespace Mod.UpSmPro
                 int dy = System.Math.Abs(me.cy - my);
                 if (dx > rx || dy > ry) continue;
                 int cluster = CountNeighbors(m, mobs, rx, ry);
-                long hpBonus = m.maxHp > 0 && m.hp < m.maxHp ? 150L : 0L;
+                long hpBonus = m.hp <= 1 ? 2000L : (m.maxHp > 0 && m.hp < m.maxHp ? 600L : 0L);
                 long score = cluster * 500L + hpBonus - (dx + dy);
                 if (score > bestInScore) { bestInScore = score; bestInRange = m; }
             }
             if (bestInRange != null) return bestInRange;
 
-            // Pha 2: Hết quái trong tầm -> quét mượt theo cụm gần nhất (không blink bật qua lại 700px khắp map)
+            // Pha 2: Hết quái trong tầm -> ưu tiên dứt điểm quái 1HP/mất máu, rồi quét mượt theo cụm gần nhất
             Mob best = null;
             long bestScore = long.MinValue;
             for (int i = 0; i < mobs.Count; i++)
@@ -339,12 +339,72 @@ namespace Mod.UpSmPro
                 (int mx, int my) = MobAnchor(m);
                 int dist = System.Math.Abs(me.cx - mx) + System.Math.Abs(me.cy - my);
                 int cluster = CountNeighbors(m, mobs, rx, ry);
+                long hpBonus = m.hp <= 1 ? 1200L : (m.maxHp > 0 && m.hp < m.maxHp ? 350L : 0L);
                 long score = tdltInstantBlink
-                    ? cluster * 320L - dist         // TĐLT blink: quét sạch cụm gần trước, không bật qua lại 700px
-                    : cluster * 90L - dist;         // Up Chay: ưu tiên cụm gần nhất để lướt mượt không chạy vòng
+                    ? cluster * 320L + hpBonus - dist
+                    : cluster * 90L + hpBonus - dist;
                 if (score > bestScore) { bestScore = score; best = m; }
             }
             return best;
+        }
+
+        public const int FlyBesidePx = 20;
+        public const int FlyMeleeRangeY = 20;
+        public const long HoverKeepMs = 2500L;
+        public const int HoverKeepPx = 4;
+
+        public struct AirHoverState { public int LastX, LastY, Dir; public long LastMoveMs; }
+
+        public static int ComputeFlyingStandX(int curX, int anchorX, int mapWidth, bool flipSide)
+        {
+            int maxW = mapWidth > 48 ? mapWidth - 24 : 2000;
+            int side = curX > anchorX ? 1 : -1;
+            if (flipSide) side = -side;
+            int cand = anchorX + side * FlyBesidePx;
+            if (cand < 24 || cand > maxW) cand = anchorX - side * FlyBesidePx;
+            return System.Math.Clamp(cand, 24, maxW);
+        }
+
+        public static int ComputeEffectiveVerticalRange(int baseRangeY, bool isFly)
+            => isFly ? System.Math.Min(baseRangeY, FlyMeleeRangeY) : baseRangeY;
+
+        public static int ComputeCombatStandY(int targetY, int floorY, bool isFly)
+            => (!isFly && floorY > 0 && System.Math.Abs(floorY - targetY) <= 48) ? floorY : targetY;
+
+        public static bool ShouldHoverKeepNudge(bool airborne, int cx, int cy, int lastX, int lastY, long lastMoveMs, long nowMs)
+            => airborne && lastMoveMs > 0 && cx == lastX && cy == lastY && nowMs - lastMoveMs >= HoverKeepMs;
+
+        public static List<Mob> FilterNonBlacklisted(List<Mob> mobs, Dictionary<int, long> blacklist, long nowMs)
+        {
+            if (blacklist == null || blacklist.Count == 0) return mobs;
+            var filtered = new List<Mob>(mobs.Count);
+            for (int i = 0; i < mobs.Count; i++)
+                if (!blacklist.TryGetValue(mobs[i].mobId, out long exp) || nowMs >= exp) filtered.Add(mobs[i]);
+            return filtered.Count > 0 ? filtered : mobs;
+        }
+
+        public static void StepAirHoverKeep(Char me, ref AirHoverState hover, long nowMs)
+        {
+            if (me == null) return;
+            bool airborne = !TileMap.isInAirMap() && TileMap.pxh > 48
+                && !TileMap.tileTypeAt(me.cx, me.cy, TileMap.T_TOP)
+                && me.cy < GameOps.FindFloorY(me.cx, me.cy) - 12;
+            if (!airborne || me.cx != hover.LastX || me.cy != hover.LastY || hover.LastMoveMs <= 0)
+            {
+                hover.LastX = me.cx; hover.LastY = me.cy; hover.LastMoveMs = airborne ? nowMs : 0L;
+                return;
+            }
+            if (!ShouldHoverKeepNudge(true, me.cx, me.cy, hover.LastX, hover.LastY, hover.LastMoveMs, nowMs)) return;
+            if (hover.Dir == 0) hover.Dir = HoverKeepPx;
+            int maxW = System.Math.Max(24, TileMap.pxw - 24);
+            int nx = System.Math.Clamp(me.cx + hover.Dir, 24, maxW);
+            if (nx == me.cx) nx = System.Math.Clamp(me.cx - hover.Dir, 24, maxW);
+            hover.Dir = -hover.Dir;
+            me.cdir = nx >= me.cx ? 1 : -1;
+            me.cx = nx;
+            GameOps.SuspendPhysicsFor(850L, nowMs);
+            Service.gI().charMove();
+            hover.LastX = nx; hover.LastY = me.cy; hover.LastMoveMs = nowMs;
         }
 
         private static int CountNeighbors(Mob center, List<Mob> mobs, int rx, int ry)

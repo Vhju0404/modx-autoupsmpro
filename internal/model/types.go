@@ -87,35 +87,69 @@ type ProxyItem struct {
 	LastCheckAt int64  `json:"last_check_at"`
 }
 
-// TrainStats thống kê hiệu suất Up SM & Up Vàng chuẩn Mod PC (mở rộng thêm TN + ETA).
+// MobTypeStat thống kê từng loại quái (chạm / lasthit / đòn TB) đồng bộ 1-1 từ Rust.
+type MobTypeStat struct {
+	TemplateID int     `json:"template_id"`
+	Name       string  `json:"name"`
+	Touches    int64   `json:"touches"`
+	Lasthits   int64   `json:"lasthits"`
+	HitsPerMob float64 `json:"hits_per_mob"`
+}
+
+// TrainStats thống kê hiệu suất Up SM & Up Vàng chuẩn Mod PC (mở rộng đầy đủ Thông Tin Úp).
 type TrainStats struct {
-	StartTimeMs       int64   `json:"start_time_ms"`
-	ElapsedSec        int64   `json:"elapsed_sec"`
-	StartPower        int64   `json:"start_power"`
-	GainedPower       int64   `json:"gained_power"`
-	PowerPerMin       float64 `json:"power_per_min"`
-	PowerPerHour      float64 `json:"power_per_hour"`
-	StartPotential    int64   `json:"start_potential"`
-	GainedPotential   int64   `json:"gained_potential"`
-	PotentialPerHour  float64 `json:"potential_per_hour"`
-	StartGold         int64   `json:"start_gold"`
-	GainedGold        int64   `json:"gained_gold"`
-	GoldPerHour       float64 `json:"gold_per_hour"`
-	StartGoldBars     int     `json:"start_gold_bars"`
-	GainedGoldBars    int     `json:"gained_gold_bars"`
-	TotalHits         int64   `json:"total_hits"`
-	HitsPerMin        float64 `json:"hits_per_min"`
-	MobsKilled        int64   `json:"mobs_killed"`
-	MobsPerMin        float64 `json:"mobs_per_min"`
-	HitAccuracyPct    float64 `json:"hit_accuracy_pct"`
-	EffectiveCdMs     int64   `json:"effective_cd_ms"`
-	Deaths            int     `json:"deaths"`
-	Relogs            int     `json:"relogs"`
-	LootSKH           int     `json:"loot_skh"`
-	LootStar          int     `json:"loot_star"`
-	LootGems          int     `json:"loot_gems"`
-	EtaPowerSec       int64   `json:"eta_power_sec"`
-	EtaGoldSec        int64   `json:"eta_gold_sec"`
+	StartTimeMs       int64         `json:"start_time_ms"`
+	ElapsedSec        int64         `json:"elapsed_sec"`
+	StartPower        int64         `json:"start_power"`
+	GainedPower       int64         `json:"gained_power"`
+	PowerPerMin       float64       `json:"power_per_min"`
+	PowerPerHour      float64       `json:"power_per_hour"`
+	StartPotential    int64         `json:"start_potential"`
+	GainedPotential   int64         `json:"gained_potential"`
+	PotentialPerHour  float64       `json:"potential_per_hour"`
+	StartGold         int64         `json:"start_gold"`
+	GainedGold        int64         `json:"gained_gold"`
+	GoldPerHour       float64       `json:"gold_per_hour"`
+	StartGoldBars     int           `json:"start_gold_bars"`
+	GainedGoldBars    int           `json:"gained_gold_bars"`
+	TotalHits         int64         `json:"total_hits"`
+	HitsPerMin        float64       `json:"hits_per_min"`
+	MobsKilled        int64         `json:"mobs_killed"`
+	MobsPerMin        float64       `json:"mobs_per_min"`
+	MobsPerHour       float64       `json:"mobs_per_hour"`
+	HitAccuracyPct    float64       `json:"hit_accuracy_pct"`
+	EffectiveCdMs     int64         `json:"effective_cd_ms"`
+	PaceMode          string        `json:"pace_mode,omitempty"`
+	Deaths            int           `json:"deaths"`
+	Relogs            int           `json:"relogs"`
+	LootSKH           int           `json:"loot_skh"`
+	LootStar          int           `json:"loot_star"`
+	LootGems          int           `json:"loot_gems"`
+	ItemsPicked       int64         `json:"items_picked"`
+	EtaPowerSec       int64         `json:"eta_power_sec"`
+	EtaGoldSec        int64         `json:"eta_gold_sec"`
+	ShotsSent         int64         `json:"shots_sent"`
+	ShotsPerMin       float64       `json:"shots_per_min"`
+	MobTouches        int64         `json:"mob_touches"`
+	TouchesPerMin     float64       `json:"touches_per_min"`
+	MobLasthits       int64         `json:"mob_lasthits"`
+	LasthitsPerMin    float64       `json:"lasthits_per_min"`
+	PetTouches        int64         `json:"pet_touches"`
+	PetTouchesPerMin  float64       `json:"pet_touches_per_min"`
+	PetLasthits       int64         `json:"pet_lasthits"`
+	PetLasthitsPerMin float64       `json:"pet_lasthits_per_min"`
+	HitsPerMob        float64       `json:"hits_per_mob"`
+	ShotsPerMob       float64       `json:"shots_per_mob"`
+	OneShotKills      int64         `json:"one_shot_kills"`
+	OneShotPct        float64       `json:"one_shot_pct"`
+	HitNotDeadPct     float64       `json:"hit_not_dead_pct"`
+	MissPct           float64       `json:"miss_pct"`
+	CorpseShotPct     float64       `json:"corpse_shot_pct"`
+	UnackPct          float64       `json:"unack_pct"`
+	Recent5mMobsPM    float64       `json:"recent_5m_mobs_per_min"`
+	Recent5mShotsPM   float64       `json:"recent_5m_shots_per_min"`
+	Recent5mAckPct    float64       `json:"recent_5m_ack_pct"`
+	MobBreakdown      []MobTypeStat `json:"mob_breakdown,omitempty"`
 }
 
 // Settings cấu hình toàn hệ thống Auto Up SM & Vàng Pro.
@@ -146,7 +180,7 @@ type Settings struct {
 
 	// 2. Chế độ Train mượt & Combo 27 Skill
 	TrainMode          string  `json:"train_mode"`            // "tdlt" (dùng TĐLT) | "chay" (up chay không TĐLT)
-	TeleToMobTDLT      bool    `json:"tele_to_mob_tdlt"`      // Mặc định true: blink 1 gói không hoạt ảnh tàn sát cả khu (false = đứng 1 chỗ)
+	TeleToMobTDLT      bool    `json:"tele_to_mob_tdlt"`      // Mặc định false: đứng 1 chỗ đánh toàn map (nhanh nhất, 0 bước đi); true = blink sát quái
 	FastAttackNoAnim   bool    `json:"fast_attack_no_anim"`   // Xóa hoạt ảnh skillPaint, bắn thẳng gói
 	AttackPaceMode     string  `json:"attack_pace_mode"`      // "auto" (AIMD tự dò sát trần) | "safe_pc" (max 415ms, cd*1.2) | "turbo" (max 390ms, cd*1.1)
 	AttackSkillMode    string  `json:"attack_skill_mode"`     // "punch_only" | "melee_only" | "all" | "slots"
@@ -241,7 +275,7 @@ func DefaultSettings() Settings {
 	return Settings{
 		SocketPort:         DefaultSocketPort,
 		WebPort:            DefaultWebPort,
-		GameExePath:        "game\\NroClient250.exe",
+		GameExePath:        "game\\nro-client.exe",
 		WindowWidth:        380,
 		WindowHeight:       240,
 		AutoArrangeWindows: true,
@@ -263,7 +297,7 @@ func DefaultSettings() Settings {
 		KilisAmuletMinutes:  0,
 
 		TrainMode:        "tdlt",
-		TeleToMobTDLT:    true,
+		TeleToMobTDLT:    false,
 		FastAttackNoAnim: true,
 		AttackPaceMode:   "auto",
 		AttackSkillMode:  "melee_only",
@@ -375,6 +409,8 @@ type AccountRuntime struct {
 	Gold          int64       `json:"gold"`
 	GoldBars      int         `json:"gold_bars"`
 	Gems          int         `json:"gems"`
+	Luong         int         `json:"luong"`
+	LuongKhoa     int         `json:"luong_khoa"`
 	BagFree       int         `json:"bag_free"`
 	BagMax        int         `json:"bag_max"`
 	TdltActive    bool        `json:"tdlt_active"`

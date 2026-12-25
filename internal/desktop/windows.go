@@ -69,16 +69,18 @@ type processMemoryCounters struct {
 	PeakPagefileUsage          uintptr
 }
 
-// LaunchSpec tham số đầy đủ để khởi chạy 1 tab game Auto Up SM & Vàng Pro (.NET 10 Win32).
+// LaunchSpec tham số đầy đủ để khởi chạy 1 tab game Auto Up SM & Vàng Pro (Pure Rust Win32 30 FPS).
 type LaunchSpec struct {
 	GameExePath      string
 	RuntimeDir       string
 	Account          model.Account
 	Server           model.ServerConfig
 	Settings         model.Settings
+	AvoidFarmZones   []int
 	ProxyStr         string
 	ProxyType        string
 	SocketPort       int
+	RelayPort        int
 	WindowWidth      int
 	WindowHeight     int
 	Headless         bool
@@ -158,7 +160,7 @@ func OpenAppWindow(url string) {
 	}
 }
 
-// StartGame mở tiến trình NroClient250.exe qua --stdin-launch JSON (không lộ mật khẩu trên command line).
+// StartGame mở tiến trình game\nro-client.exe (Pure Rust 30 FPS) qua --stdin-launch JSON (không lộ mật khẩu trên CLI).
 func StartGame(spec LaunchSpec) (LaunchResult, error) {
 	exePath := spec.GameExePath
 	if !filepath.IsAbs(exePath) {
@@ -168,28 +170,6 @@ func StartGame(spec LaunchSpec) (LaunchResult, error) {
 	}
 	if _, err := os.Stat(exePath); err != nil {
 		return LaunchResult{}, fmt.Errorf("không tìm thấy file game: %s", exePath)
-	}
-
-	if spec.RuntimeDir != "" {
-		_ = os.MkdirAll(spec.RuntimeDir, 0o700)
-	}
-
-	profilePath := filepath.Join(spec.RuntimeDir, fmt.Sprintf("profile_%s.json", sanitizeFile(spec.Account.ID)))
-	profileWrap := map[string]interface{}{
-		"farm_map_id":       spec.Account.FarmMapID,
-		"farm_zone_id":      spec.Account.FarmZoneID,
-		"goback_enabled":    spec.Account.GobackEnabled,
-		"goback_map_id":     spec.Account.GobackMapID,
-		"goback_zone_id":    spec.Account.GobackZoneID,
-		"goback_use_coords": spec.Account.GobackUseCoords,
-		"goback_x":          spec.Account.GobackX,
-		"goback_y":          spec.Account.GobackY,
-		"target_power":      spec.Account.TargetPower,
-		"target_gold":       spec.Account.TargetGold,
-		"settings":          spec.Settings,
-	}
-	if b, err := json.Marshal(profileWrap); err == nil {
-		_ = os.WriteFile(profilePath, b, 0o600)
 	}
 
 	socketPort := spec.SocketPort
@@ -227,29 +207,45 @@ func StartGame(spec LaunchSpec) (LaunchResult, error) {
 	if spec.Headless || spec.Settings.BlackScreen {
 		ecoMode = "blackout"
 	}
-	fps := spec.Settings.FpsLimit
-	if fps <= 0 {
-		fps = 20
+	avoidZones := spec.AvoidFarmZones
+	if avoidZones == nil {
+		avoidZones = []int{}
 	}
 
 	launchPayload := map[string]interface{}{
-		"accountId":  spec.Account.ID,
-		"username":   spec.Account.Username,
-		"password":   spec.Account.Password,
-		"serverHost": spec.Server.Host,
-		"serverPort": spec.Server.Port,
-		"ipcPort":    socketPort,
-		"proxy":      FormatProxyURI(spec.ProxyStr, spec.ProxyType),
-		"windowW":    w,
-		"windowH":    ht,
-		"title":      title,
-		"ecoMode":    ecoMode,
-		"fps":        fps,
-		"maskCreds":  spec.PrivacyMode,
-		"extra": map[string]string{
-			"customIpc":   "1",
-			"profileFile": profilePath,
-		},
+		"account_id":        spec.Account.ID,
+		"username":          spec.Account.Username,
+		"password":          spec.Account.Password,
+		"server_id":         spec.Server.ID,
+		"server_name":       spec.Server.Name,
+		"host":              spec.Server.Host,
+		"port":              spec.Server.Port,
+		"hub_port":          socketPort,
+		"relay_port":        spec.RelayPort,
+		"proxy":             FormatProxyURI(spec.ProxyStr, spec.ProxyType),
+		"window_w":          w,
+		"window_h":          ht,
+		"window_title":      title,
+		"eco_mode":          ecoMode,
+		"privacy_mode":      spec.PrivacyMode,
+		"farm_map_id":       spec.Account.FarmMapID,
+		"farm_zone_id":      spec.Account.FarmZoneID,
+		"avoid_farm_zones":  avoidZones,
+		"goback_enabled":    spec.Account.GobackEnabled,
+		"goback_map_id":     spec.Account.GobackMapID,
+		"goback_zone_id":    spec.Account.GobackZoneID,
+		"goback_use_coords": spec.Account.GobackUseCoords,
+		"goback_x":          spec.Account.GobackX,
+		"goback_y":          spec.Account.GobackY,
+		"target_power":      spec.Account.TargetPower,
+		"target_gold":       spec.Account.TargetGold,
+		"settings":          spec.Settings,
+	}
+	if spec.RelayPort > 0 {
+		launchPayload["username"] = ""
+		launchPayload["password"] = ""
+		launchPayload["hub_port"] = 0
+		launchPayload["proxy"] = ""
 	}
 	payloadBytes, err := json.Marshal(launchPayload)
 	if err != nil {
@@ -257,7 +253,11 @@ func StartGame(spec LaunchSpec) (LaunchResult, error) {
 	}
 	payloadBytes = append(payloadBytes, '\n')
 
-	args := []string{"--stdin-launch"}
+	args := []string{
+		"--stdin-launch",
+		"--width", fmt.Sprintf("%d", w),
+		"--height", fmt.Sprintf("%d", ht),
+	}
 	if spec.Headless {
 		args = append(args, "--hidden")
 	}
@@ -383,16 +383,4 @@ func IsWindowHung(hwnd uintptr) bool {
 	}
 	r, _, _ := procIsHungAppWindow.Call(hwnd)
 	return r != 0
-}
-
-func sanitizeFile(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('_')
-		}
-	}
-	return b.String()
 }

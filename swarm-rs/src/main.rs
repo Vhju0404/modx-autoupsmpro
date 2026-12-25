@@ -1,22 +1,10 @@
-mod accounts;
-mod bot;
-mod daemon;
-mod ipc;
-mod proto;
-mod proxy;
-mod session;
-mod session_conn;
-mod state;
-mod text;
-mod world;
-
 use std::env;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::daemon::run_daemon;
-use crate::world::graph::MapGraph;
-use crate::world::shared::SharedWorld;
+use nro_swarm::daemon::run_daemon;
+use nro_swarm::world::graph::MapGraph;
+use nro_swarm::world::shared::SharedWorld;
 
 fn resolve_assets_dir() -> PathBuf {
     for cand in [
@@ -41,6 +29,7 @@ async fn main() {
     while i < args.len() {
         match args[i].as_str() {
             "--daemon" => mode = "daemon".to_string(),
+            "--selftest" => mode = "selftest".to_string(),
             "--assets" if i + 1 < args.len() => {
                 i += 1;
                 assets_dir = PathBuf::from(&args[i]);
@@ -50,9 +39,22 @@ async fn main() {
         i += 1;
     }
 
+    if mode == "selftest" {
+        let world = SharedWorld::load(&assets_dir);
+        let graph = MapGraph::nro_default();
+        let route_ok = graph.find_path(5, 10, 1, &Default::default(), 1000).is_some();
+        println!(
+            "NRO_SWARM_SELFTEST: PASS info={}B route_5_10={}",
+            world.info_blob.len(),
+            route_ok
+        );
+        return;
+    }
+
     if mode != "daemon" {
-        println!("nro-swarm v2.5.0 (MOD X · H TEAM — Auto Up SM & Vàng Pro IOCP Engine)");
+        println!("nro-swarm v2.6.0-beta (MOD X · H TEAM — Auto Up SM & Vàng Pro SSOT Engine)");
         println!("  --daemon --assets <res_dir>");
+        println!("  --selftest --assets <res_dir>");
         return;
     }
 

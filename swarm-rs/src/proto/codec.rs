@@ -248,6 +248,7 @@ pub struct FrameDecoder {
     buf: Vec<u8>,
     pos: usize,
     pending: Option<PendingFrame>,
+    keep_visual_cmds: bool,
 }
 
 struct PendingFrame {
@@ -263,7 +264,12 @@ impl FrameDecoder {
             buf: Vec::with_capacity(4096),
             pos: 0,
             pending: None,
+            keep_visual_cmds: false,
         }
+    }
+
+    pub fn set_keep_visual_cmds(&mut self, keep: bool) {
+        self.keep_visual_cmds = keep;
     }
 
     pub fn push(&mut self, data: &[u8]) {
@@ -337,7 +343,7 @@ impl FrameDecoder {
                     }
                 };
 
-                let discard = is_discardable_visual_cmd(cmd);
+                let discard = !self.keep_visual_cmds && is_discardable_visual_cmd(cmd);
                 let payload = if discard { Vec::new() } else { Vec::with_capacity(len.min(65536)) };
                 self.pending = Some(PendingFrame {
                     cmd,

@@ -1,32 +1,58 @@
 using System;
+using System.Collections.Generic;
 
 namespace Mod.UpSmPro
 {
     /// <summary>
-    /// AIMD Auto-Tuner nhịp đánh sát trần theo server ACK thật (-9 mob HP / -12 mob die / 45 miss),
+    /// Balanced AIMD Auto-Tuner nhịp đánh sát trần theo server ACK thật (-9 mob HP / -12 mob die / 45 miss),
     /// đồng bộ 1-1 với Rust swarm-rs/src/bot/tuner.rs.
     /// </summary>
     public sealed class UpSmProAutoTuner
     {
-        public const long InitialExtraMarginMs = 64;
-        public const long MinExtraMarginMs = 4;
+        public const long InitialExtraMarginMs = 28;
+        public const long MinExtraMarginMs = 6;
         public const long MaxExtraMarginMs = 140;
         public const long HardMinAutoCdMs = 304;
+        private const ushort MissWindowMask = 0x03FF; // 10-shot rolling window
+        private const int MissWindowLen = 10;
 
         public long ExtraMarginMs { get; set; } = InitialExtraMarginMs;
         public long ConfirmedHits { get; private set; }
         public long MissedHits { get; private set; }
+        public long CorpseShots { get; private set; }
         public long LastEffectiveCdMs { get; private set; }
         public int MissStreak => missStreak;
 
         private long pendingSentAtMs = -1;
         private int cleanStreak;
         private int missStreak;
-        private byte recentMissMask;
+        private ushort recentMissMask;
         private int recentSamples;
         private ulong accRing;
         private int accRingLen;
         private int backoffEvents;
+
+        /// <summary>True khi mọi quái trong gói đánh trước đều đã chết — tách đòn thừa vào xác quái khỏi lỗi nuốt dame.</summary>
+        public static bool AreAllTargetsDead(ICollection<int> lastAttackMobIds)
+        {
+            if (lastAttackMobIds == null || lastAttackMobIds.Count == 0 || GameScr.vMob == null)
+                return false;
+            foreach (int mid in lastAttackMobIds)
+            {
+                bool foundAlive = false;
+                for (int i = 0; i < GameScr.vMob.size(); i++)
+                {
+                    if (GameScr.vMob.elementAt(i) is Mob m && m.mobId == mid)
+                    {
+                        if (!m.isDie && m.hp > 0 && m.status != 0)
+                            foundAlive = true;
+                        break;
+                    }
+                }
+                if (foundAlive) return false;
+            }
+            return true;
+        }
 
         public double AccuracyPct
         {
@@ -44,6 +70,7 @@ namespace Mod.UpSmPro
             pendingSentAtMs = -1;
             ConfirmedHits = 0;
             MissedHits = 0;
+            CorpseShots = 0;
             cleanStreak = 0;
             missStreak = 0;
             recentMissMask = 0;
@@ -67,8 +94,8 @@ namespace Mod.UpSmPro
                 ConfirmedHits++;
                 cleanStreak++;
                 missStreak = 0;
-                recentMissMask = (byte)(recentMissMask << 1);
-                if (recentSamples < 8) recentSamples++;
+                recentMissMask = (ushort)((recentMissMask << 1) & MissWindowMask);
+                if (recentSamples < MissWindowLen) recentSamples++;
                 accRing = (accRing << 1) | 1UL;
                 if (accRingLen < 64) accRingLen++;
             }
@@ -84,9 +111,8 @@ namespace Mod.UpSmPro
             recentMissMask = 0;
             recentSamples = 0;
             backoffEvents = 0;
-            // Giữ nguyên mốc margin đã học trên cùng server (chỉ hạ nhẹ trần nếu > 100ms)
-            if (ExtraMarginMs > 100L)
-                ExtraMarginMs = 96L;
+            if (ExtraMarginMs > 72L)
+                ExtraMarginMs = 56L;
         }
 
         public long ComputeCooldownMs(int skillTemplateId, int baseCooldownMs, string paceMode)
@@ -101,7 +127,7 @@ namespace Mod.UpSmPro
             return System.Math.Max(415L, cd * 6L / 5L);
         }
 
-        public void OnAttackSent(long nowMs, long lastConfirmMs, long effectiveCdMs, bool autoMode, bool soloZone, bool inWarmup)
+        public void OnAttackSent(long nowMs, long lastConfirmMs, long effectiveCdMs, bool autoMode, bool soloZone, bool inWarmup, bool prevTargetsDead = false)
         {
             LastEffectiveCdMs = effectiveCdMs;
             if (pendingSentAtMs >= 0 && nowMs - pendingSentAtMs >= 180L)
@@ -111,14 +137,19 @@ namespace Mod.UpSmPro
                     ConfirmedHits++;
                     cleanStreak++;
                     missStreak = 0;
-                    recentMissMask = (byte)(recentMissMask << 1);
-                    if (recentSamples < 8) recentSamples++;
+                    recentMissMask = (ushort)((recentMissMask << 1) & MissWindowMask);
+                    if (recentSamples < MissWindowLen) recentSamples++;
                     accRing = (accRing << 1) | 1UL;
                     if (accRingLen < 64) accRingLen++;
                     if (autoMode)
                     {
-                        int needed = backoffEvents == 0 ? 8 : (backoffEvents == 1 ? 14 : 24);
-                        long step = backoffEvents == 0 ? 5L : (backoffEvents == 1 ? 3L : 2L);
+                        int needed;
+                        long step;
+                        if (ExtraMarginMs > 44L) { needed = 10; step = 4L; }
+                        else if (ExtraMarginMs <= 18L) { needed = 16; step = 2L; }
+                        else if (backoffEvents == 0) { needed = 8; step = 4L; }
+                        else if (backoffEvents == 1) { needed = 12; step = 3L; }
+                        else { needed = 16; step = 2L; }
                         if (cleanStreak >= needed)
                         {
                             cleanStreak = 0;
@@ -127,28 +158,35 @@ namespace Mod.UpSmPro
                         }
                     }
                 }
+                else if (prevTargetsDead)
+                {
+                    CorpseShots++;
+                    missStreak = 0;
+                }
                 else
                 {
                     MissedHits++;
                     cleanStreak = 0;
                     missStreak++;
-                    recentMissMask = (byte)((recentMissMask << 1) | 1);
-                    if (recentSamples < 8) recentSamples++;
+                    recentMissMask = (ushort)(((recentMissMask << 1) | 1) & MissWindowMask);
+                    if (recentSamples < MissWindowLen) recentSamples++;
                     accRing <<= 1;
                     if (accRingLen < 64) accRingLen++;
-                    int winMisses = PopCount8(recentMissMask);
-                    bool shouldBackoff = !inWarmup && (soloZone || missStreak >= 2 || (recentSamples >= 4 && winMisses >= 2));
+                    int winMisses = PopCount16((ushort)(recentMissMask & MissWindowMask));
+                    bool shouldBackoff = !inWarmup
+                        && (missStreak >= 2 || (recentSamples >= 5 && winMisses >= 3));
                     if (autoMode && shouldBackoff)
                     {
+                        long step = ExtraMarginMs > 44L ? 4L : 8L;
                         backoffEvents = System.Math.Min(3, backoffEvents + 1);
-                        ExtraMarginMs = System.Math.Min(MaxExtraMarginMs, ExtraMarginMs + 8L);
+                        ExtraMarginMs = System.Math.Min(MaxExtraMarginMs, ExtraMarginMs + step);
                     }
                 }
             }
             pendingSentAtMs = nowMs;
         }
 
-        private static int PopCount8(byte v)
+        private static int PopCount16(ushort v)
         {
             int c = 0;
             for (int x = v; x != 0; x &= x - 1) c++;

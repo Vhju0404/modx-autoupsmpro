@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 pub const ITEM_GOLD_BAR: i16 = 457;
@@ -13,7 +13,16 @@ pub const ITEM_PORATA_3: i16 = 1884;
 pub const ICON_TDLT_BUFF: i16 = 4387;
 pub const ICON_KILIS_BUFF: i16 = 15359;
 
+fn de_null_vec<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::<Vec<T>>::deserialize(d)?.unwrap_or_default())
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TrainProfile {
     pub farm_map_id: u16,
     pub farm_zone_id: i8, // -1 = auto
@@ -29,15 +38,19 @@ pub struct TrainProfile {
     pub ks_skip_hp_pct: i32,
     pub switch_zone_when_empty: bool,
     pub kilis_amulet_minutes: i32,
+    #[serde(default, deserialize_with = "de_null_vec")]
     pub avoid_farm_zones: Vec<i8>,
 
     pub train_mode: String,        // "tdlt" | "chay"
-    pub tele_to_mob_tdlt: bool,    // true = blink 1 gói không hoạt ảnh tàn sát cả khu
+    pub tele_to_mob_tdlt: bool,    // false = đứng 1 chỗ đánh toàn map (nhanh nhất); true = blink sát quái
     pub fast_attack_no_anim: bool,
     pub attack_pace_mode: String,  // "auto" | "safe_pc" | "turbo"
     pub attack_skill_mode: String, // "punch_only" | "melee_only" | "all" | "slots"
     pub attack_skill_slots: String,
+    #[serde(default, deserialize_with = "de_null_vec")]
     pub attack_skill_ids: Vec<i8>,
+    pub game_speed: f64,
+    pub char_speed: i32,
 
     pub goback_enabled: bool,
     pub goback_map_id: i32,
@@ -54,6 +67,7 @@ pub struct TrainProfile {
     pub tdlt_item_id: i16,
     pub auto_buy_charm: bool,
     pub charm_duration: String,
+    #[serde(default, deserialize_with = "de_null_vec")]
     pub charm_item_ids: Vec<i16>,
     pub eat_bean_hp_pct: i32,
     pub eat_bean_mp_pct: i32,
@@ -75,12 +89,15 @@ pub struct TrainProfile {
     pub keep_all_skh: bool,
     pub min_keep_stars: i32,
     pub pick_all: bool,
+    #[serde(default, deserialize_with = "de_null_vec")]
     pub pick_item_ids: Vec<i16>,
     pub auto_store_house: bool,
     pub auto_sell_trash: bool,
     pub auto_drop_items: bool,
+    #[serde(default, deserialize_with = "de_null_vec")]
     pub drop_item_ids: Vec<i16>,
     pub auto_use_items: bool,
+    #[serde(default, deserialize_with = "de_null_vec")]
     pub use_item_ids: Vec<i16>,
     pub use_item_interval_sec: i32,
     pub auto_buy_gold_bar: bool,
@@ -91,6 +108,9 @@ pub struct TrainProfile {
     pub max_online_minutes: i32,
     pub stop_on_target: bool,
     pub anti_afk_mode: String,
+    pub eco_mode: String,
+    pub fps_limit: i32,
+    pub black_screen: bool,
 }
 
 impl Default for TrainProfile {
@@ -113,12 +133,14 @@ impl Default for TrainProfile {
             avoid_farm_zones: Vec::new(),
 
             train_mode: "tdlt".into(),
-            tele_to_mob_tdlt: true,
+            tele_to_mob_tdlt: false,
             fast_attack_no_anim: true,
             attack_pace_mode: "auto".into(),
             attack_skill_mode: "melee_only".into(),
             attack_skill_slots: "1".into(),
             attack_skill_ids: vec![0, 2, 4, 17],
+            game_speed: 1.0,
+            char_speed: 9,
 
             goback_enabled: true,
             goback_map_id: -1,
@@ -172,12 +194,15 @@ impl Default for TrainProfile {
             max_online_minutes: 0,
             stop_on_target: true,
             anti_afk_mode: "nudge".into(),
+            eco_mode: "maponly".into(),
+            fps_limit: 20,
+            black_screen: false,
         }
     }
 }
 
 impl TrainProfile {
-    /// Parse `config_sync` hoặc `SwarmStartReq` JSON (bao gồm `settings` + ghi đè riêng từng acc).
+    /// Parse `config_sync`, `SwarmStartReq`, hoặc `--stdin-launch` JSON (settings + ghi đè riêng từng acc).
     pub fn from_wrapper_value(root: &Value) -> Self {
         let mut p = Self::default();
         p.apply_wrapper(root);
@@ -194,7 +219,7 @@ impl TrainProfile {
             }
         }
         if let Some(z) = root.get("farm_zone_id").and_then(|v| v.as_i64()) {
-            if (-1..=99).contains(&z) && z >= 0 {
+            if (0..=99).contains(&z) {
                 self.farm_zone_id = z as i8;
             }
         }
@@ -211,8 +236,16 @@ impl TrainProfile {
                 self.goback_zone_id = z as i8;
             }
         }
-        let acc_has_explicit_gb = root.get("goback_map_id").and_then(|v| v.as_i64()).map(|m| m >= 0).unwrap_or(false)
-            || root.get("goback_x").and_then(|v| v.as_i64()).map(|x| x > 0).unwrap_or(false);
+        let acc_has_explicit_gb = root
+            .get("goback_map_id")
+            .and_then(|v| v.as_i64())
+            .map(|m| m >= 0)
+            .unwrap_or(false)
+            || root
+                .get("goback_x")
+                .and_then(|v| v.as_i64())
+                .map(|x| x > 0)
+                .unwrap_or(false);
         if let Some(b) = root.get("goback_use_coords").and_then(|v| v.as_bool()) {
             if b || acc_has_explicit_gb {
                 self.goback_use_coords = b;
@@ -245,11 +278,19 @@ impl TrainProfile {
                 .map(|z| z as i8)
                 .collect();
         }
+        if let Some(eco) = root.get("eco_mode").and_then(|v| v.as_str()) {
+            let trimmed = eco.trim().to_ascii_lowercase();
+            if !trimmed.is_empty() {
+                self.eco_mode = trimmed;
+            }
+        }
     }
 
     fn apply_settings(&mut self, s: &Value) {
         if let Some(v) = s.get("farm_map_id").and_then(|v| v.as_i64()) {
-            if (0..=250).contains(&v) { self.farm_map_id = v as u16; }
+            if (0..=250).contains(&v) {
+                self.farm_map_id = v as u16;
+            }
         }
         if let Some(v) = s.get("farm_zone_id").and_then(|v| v.as_i64()) {
             self.farm_zone_id = v.clamp(-1, 99) as i8;
@@ -277,21 +318,41 @@ impl TrainProfile {
         }
 
         set_str_low(s, "train_mode", &mut self.train_mode);
+        if self.train_mode != "chay" && self.train_mode != "tdlt" {
+            self.train_mode = "tdlt".into();
+        }
         set_bool(s, "tele_to_mob_tdlt", &mut self.tele_to_mob_tdlt);
         set_bool(s, "fast_attack_no_anim", &mut self.fast_attack_no_anim);
         set_str_low(s, "attack_pace_mode", &mut self.attack_pace_mode);
+        if !matches!(self.attack_pace_mode.as_str(), "auto" | "safe_pc" | "turbo") {
+            self.attack_pace_mode = "auto".into();
+        }
         set_str_low(s, "attack_skill_mode", &mut self.attack_skill_mode);
         set_str(s, "attack_skill_slots", &mut self.attack_skill_slots);
         if let Some(arr) = s.get("attack_skill_ids").and_then(|v| v.as_array()) {
             self.attack_skill_ids = arr.iter().filter_map(|v| v.as_i64()).map(|v| v as i8).collect();
         }
+        if let Some(v) = s.get("game_speed").and_then(|v| v.as_f64()) {
+            self.game_speed = v.clamp(1.0, 2.0);
+        }
+        if let Some(v) = s.get("char_speed").and_then(|v| v.as_i64()) {
+            self.char_speed = v.clamp(4, 15) as i32;
+        }
 
         set_bool(s, "goback_enabled", &mut self.goback_enabled);
-        if let Some(v) = s.get("goback_map_id").and_then(|v| v.as_i64()) { self.goback_map_id = v as i32; }
-        if let Some(v) = s.get("goback_zone_id").and_then(|v| v.as_i64()) { self.goback_zone_id = v as i8; }
+        if let Some(v) = s.get("goback_map_id").and_then(|v| v.as_i64()) {
+            self.goback_map_id = v as i32;
+        }
+        if let Some(v) = s.get("goback_zone_id").and_then(|v| v.as_i64()) {
+            self.goback_zone_id = v as i8;
+        }
         set_bool(s, "goback_use_coords", &mut self.goback_use_coords);
-        if let Some(v) = s.get("goback_x").and_then(|v| v.as_i64()) { self.goback_x = v as i16; }
-        if let Some(v) = s.get("goback_y").and_then(|v| v.as_i64()) { self.goback_y = v as i16; }
+        if let Some(v) = s.get("goback_x").and_then(|v| v.as_i64()) {
+            self.goback_x = v as i16;
+        }
+        if let Some(v) = s.get("goback_y").and_then(|v| v.as_i64()) {
+            self.goback_y = v as i16;
+        }
         set_bool(s, "goback_on_low_mp", &mut self.goback_on_low_mp);
         set_i64(s, "goback_mp_abs", &mut self.goback_mp_abs);
         set_i32(s, "goback_mp_pct", &mut self.goback_mp_pct);
@@ -299,7 +360,9 @@ impl TrainProfile {
         set_bool(s, "use_tdlt_if_have", &mut self.use_tdlt_if_have);
         set_bool(s, "auto_buy_tdlt", &mut self.auto_buy_tdlt);
         if let Some(v) = s.get("tdlt_item_id").and_then(|v| v.as_i64()) {
-            if v > 0 { self.tdlt_item_id = v as i16; }
+            if v > 0 {
+                self.tdlt_item_id = v as i16;
+            }
         }
         set_bool(s, "auto_buy_charm", &mut self.auto_buy_charm);
         set_str_low(s, "charm_duration", &mut self.charm_duration);
@@ -324,7 +387,9 @@ impl TrainProfile {
         set_bool(s, "auto_pick_gold", &mut self.auto_pick_gold);
         set_bool(s, "auto_pick_gems", &mut self.auto_pick_gems);
         set_bool(s, "keep_all_skh", &mut self.keep_all_skh);
-        set_i32(s, "min_keep_stars", &mut self.min_keep_stars);
+        if let Some(v) = s.get("min_keep_stars").and_then(|v| v.as_i64()) {
+            self.min_keep_stars = v.clamp(1, 8) as i32;
+        }
         set_bool(s, "pick_all", &mut self.pick_all);
         if let Some(arr) = s.get("pick_item_ids").and_then(|v| v.as_array()) {
             self.pick_item_ids = arr.iter().filter_map(|v| v.as_i64()).map(|v| v as i16).collect();
@@ -333,38 +398,65 @@ impl TrainProfile {
         set_bool(s, "auto_sell_trash", &mut self.auto_sell_trash);
         set_bool(s, "auto_drop_items", &mut self.auto_drop_items);
         if let Some(arr) = s.get("drop_item_ids").and_then(|v| v.as_array()) {
-            self.drop_item_ids = arr.iter().filter_map(|v| v.as_i64()).filter(|&v| (1..=9999).contains(&v)).map(|v| v as i16).collect();
+            self.drop_item_ids = arr
+                .iter()
+                .filter_map(|v| v.as_i64())
+                .filter(|&v| (1..=9999).contains(&v))
+                .map(|v| v as i16)
+                .collect();
         }
         set_bool(s, "auto_use_items", &mut self.auto_use_items);
         if let Some(arr) = s.get("use_item_ids").and_then(|v| v.as_array()) {
-            self.use_item_ids = arr.iter().filter_map(|v| v.as_i64()).filter(|&v| (1..=9999).contains(&v)).map(|v| v as i16).collect();
+            self.use_item_ids = arr
+                .iter()
+                .filter_map(|v| v.as_i64())
+                .filter(|&v| (1..=9999).contains(&v))
+                .map(|v| v as i16)
+                .collect();
         }
         if let Some(v) = s.get("use_item_interval_sec").and_then(|v| v.as_i64()) {
             self.use_item_interval_sec = v.clamp(5, 7200) as i32;
         }
         set_bool(s, "auto_buy_gold_bar", &mut self.auto_buy_gold_bar);
-        set_i64(s, "gold_bar_threshold", &mut self.gold_bar_threshold);
+        if let Some(v) = s.get("gold_bar_threshold").and_then(|v| v.as_i64()) {
+            self.gold_bar_threshold = v.max(500_000_000);
+        }
 
         set_i64(s, "target_power", &mut self.target_power);
         set_i64(s, "target_gold", &mut self.target_gold);
         set_i32(s, "max_online_minutes", &mut self.max_online_minutes);
         set_bool(s, "stop_on_target", &mut self.stop_on_target);
         set_str_low(s, "anti_afk_mode", &mut self.anti_afk_mode);
+        set_str_low(s, "eco_mode", &mut self.eco_mode);
+        if let Some(v) = s.get("fps_limit").and_then(|v| v.as_i64()) {
+            self.fps_limit = v.clamp(8, 60) as i32;
+        }
+        set_bool(s, "black_screen", &mut self.black_screen);
     }
 }
 
 fn set_bool(o: &Value, k: &str, dst: &mut bool) {
-    if let Some(v) = o.get(k).and_then(|x| x.as_bool()) { *dst = v; }
+    if let Some(v) = o.get(k).and_then(|x| x.as_bool()) {
+        *dst = v;
+    }
 }
 fn set_i32(o: &Value, k: &str, dst: &mut i32) {
-    if let Some(v) = o.get(k).and_then(|x| x.as_i64()) { *dst = v as i32; }
+    if let Some(v) = o.get(k).and_then(|x| x.as_i64()) {
+        *dst = v as i32;
+    }
 }
 fn set_i64(o: &Value, k: &str, dst: &mut i64) {
-    if let Some(v) = o.get(k).and_then(|x| x.as_i64()) { *dst = v; }
+    if let Some(v) = o.get(k).and_then(|x| x.as_i64()) {
+        *dst = v;
+    }
 }
 fn set_str(o: &Value, k: &str, dst: &mut String) {
-    if let Some(v) = o.get(k).and_then(|x| x.as_str()) { *dst = v.trim().to_string(); }
+    if let Some(v) = o.get(k).and_then(|x| x.as_str()) {
+        *dst = v.trim().to_string();
+    }
 }
 fn set_str_low(o: &Value, k: &str, dst: &mut String) {
-    if let Some(v) = o.get(k).and_then(|x| x.as_str()) { *dst = v.trim().to_ascii_lowercase(); }
+    if let Some(v) = o.get(k).and_then(|x| x.as_str()) {
+        *dst = v.trim().to_ascii_lowercase();
+    }
 }

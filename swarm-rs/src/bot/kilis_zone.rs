@@ -34,7 +34,7 @@ pub fn is_single_zone_map(map_id: u16) -> bool {
     matches!(map_id, 21 | 22 | 23 | 45 | 46 | 47 | 48 | 50 | 111 | 154)
 }
 
-fn compact_text(s: &str) -> String {
+pub fn compact_text(s: &str) -> String {
     fold_vi(s).replace(' ', "")
 }
 
@@ -144,7 +144,9 @@ pub fn pick_empty_hop_zone(
         }
     }
     if !zeros.is_empty() {
-        return Some(zeros[(rng_seed as usize) % zeros.len()]);
+        let non_zero: Vec<i8> = zeros.iter().copied().filter(|&z| z > 0).collect();
+        let pool = if !non_zero.is_empty() { &non_zero } else { &zeros };
+        return Some(pool[(rng_seed as usize) % pool.len()]);
     }
     let target_pl = if min_preferred < i32::MAX { min_preferred } else { min_under_cap };
     if target_pl == i32::MAX {
@@ -165,7 +167,9 @@ pub fn pick_empty_hop_zone(
     if least.is_empty() {
         None
     } else {
-        Some(least[(rng_seed as usize) % least.len()])
+        let non_zero: Vec<i8> = least.iter().copied().filter(|&z| z > 0).collect();
+        let pool = if !non_zero.is_empty() { &non_zero } else { &least };
+        Some(pool[(rng_seed as usize) % pool.len()])
     }
 }
 
@@ -193,6 +197,10 @@ impl KilisZoneController {
     pub fn clear_fail_backoff(&mut self) {
         self.kilis_fail_until_ms = 0;
         self.kilis_fail_luong = None;
+    }
+
+    pub fn has_pending_empty_scan(&self) -> bool {
+        self.pending_empty_scan_ms > 0
     }
 
     pub fn on_map_loaded(&mut self, map_id: u16, zone_id: i8, now_ms: i64) {
@@ -320,11 +328,9 @@ impl KilisZoneController {
             out_pkts.push(tx::open_menu(OSIN_NPC_ID as i16));
             return Some(lbl);
         }
-        let step_x = st.cx + (osin.x - st.cx).clamp(-96, 96);
-        st.cx = step_x;
-        st.cy = osin.y;
         self.kilis_last_action_ms = now_ms;
-        out_pkts.push(tx::char_move(false, st.cx, Some(st.cy)));
+        let hop = if st.reset_point_count >= 2 { 48 } else { 96 };
+        let _ = crate::world::nav_move::teleport_to_capped(st, osin.x, osin.y, true, hop, out_pkts);
         Some(lbl)
     }
 

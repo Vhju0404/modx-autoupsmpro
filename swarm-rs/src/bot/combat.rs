@@ -1,12 +1,13 @@
 use std::sync::Arc;
 
-use crate::bot::profile::{TrainProfile, ICON_TDLT_BUFF, ITEM_GOLD_BAR};
+use crate::bot::profile::{TrainProfile, ITEM_GOLD_BAR};
 use crate::bot::stats::TrainStatsTracker;
 use crate::bot::tuner::AutoPacer;
 use crate::proto::codec::Packet;
 use crate::proto::tx;
 use crate::state::{ItemSlot, MobState, SessionState};
 use crate::text::fold_vi;
+use crate::world::nav_move::teleport_to_capped;
 use crate::world::shared::{SharedWorld, SkillMeta};
 
 pub const PUNCH_SKILL_IDS: &[i8] = &[0, 2, 4, 17];
@@ -36,6 +37,14 @@ pub fn mob_hp_permille(hp: i64, max_hp: i64) -> i64 {
     (((hp as i128) * 1000) / (max_hp as i128)).clamp(0, 1000) as i64
 }
 
+/// Tọa độ gốc server của quái (`x_first`, `y_first`) khớp 1-1 với C# `UpSmProCombatHelper.MobAnchor`.
+pub fn mob_anchor(m: &MobState) -> (i16, i16) {
+    (
+        if m.x_first > 0 { m.x_first } else { m.x },
+        if m.y_first > 0 { m.y_first } else { m.y },
+    )
+}
+
 pub fn pick_best_mob_ks<'a>(
     st: &SessionState,
     ks_mobs: &[&'a MobState],
@@ -45,23 +54,29 @@ pub fn pick_best_mob_ks<'a>(
     let in_range = ks_mobs
         .iter()
         .copied()
-        .filter(|m| (st.cx - m.x).abs() <= rx && (st.cy - m.y).abs() <= ry)
+        .filter(|m| {
+            let (mx, my) = mob_anchor(m);
+            (st.cx - mx).abs() <= rx && (st.cy - my).abs() <= ry
+        })
         .max_by_key(|m| {
-            let dist = (st.cx - m.x).abs() as i64 + (st.cy - m.y).abs() as i64;
+            let (mx, my) = mob_anchor(m);
+            let dist = (st.cx - mx).abs() as i64 + (st.cy - my).abs() as i64;
             mob_hp_permille(m.hp, m.max_hp) * 100_000 - dist
         });
     if in_range.is_some() {
         return in_range;
     }
     ks_mobs.iter().copied().max_by_key(|m| {
-        let dist = (st.cx - m.x).abs() as i64 + (st.cy - m.y).abs() as i64;
+        let (mx, my) = mob_anchor(m);
+        let dist = (st.cx - mx).abs() as i64 + (st.cy - my).abs() as i64;
         mob_hp_permille(m.hp, m.max_hp) * 100_000 - dist
     })
 }
 
 pub fn pick_lowest_hp_mob<'a>(st: &SessionState, mobs: &[&'a MobState]) -> Option<&'a MobState> {
     mobs.iter().copied().min_by_key(|m| {
-        let dist = (st.cx - m.x).abs() as i64 + (st.cy - m.y).abs() as i64;
+        let (mx, my) = mob_anchor(m);
+        let dist = (st.cx - mx).abs() as i64 + (st.cy - my).abs() as i64;
         (m.hp, dist)
     })
 }
@@ -100,7 +115,7 @@ pub fn compute_skill_cooldown_ms(tpl_id: i8, base_cd_ms: i32, pace_mode: &str) -
 }
 
 pub fn is_tdlt_active(st: &SessionState, now_ms: i64) -> bool {
-    st.has_item_time(ICON_TDLT_BUFF, now_ms)
+    st.is_tdlt_active(now_ms)
 }
 
 pub fn is_skill_ready(st: &SessionState, meta: &SkillMeta, pace_mode: &str, now_ms: i64) -> bool {
@@ -301,12 +316,19 @@ pub fn is_mob_allowed(m: &MobState, p: &TrainProfile, world: &Arc<SharedWorld>) 
 }
 
 pub fn has_any_mob_in_range(st: &SessionState, mobs: &[&MobState], rx: i16, ry: i16) -> bool {
-    mobs.iter().any(|m| (st.cx - m.x).abs() <= rx && (st.cy - m.y).abs() <= ry)
+    mobs.iter().any(|m| {
+        let (mx, my) = mob_anchor(m);
+        (st.cx - mx).abs() <= rx && (st.cy - my).abs() <= ry
+    })
 }
 
 fn count_neighbors(center: &MobState, mobs: &[&MobState], rx: i16, ry: i16) -> i64 {
+    let (cx, cy) = mob_anchor(center);
     mobs.iter()
-        .filter(|o| (o.x - center.x).abs() <= rx && (o.y - center.y).abs() <= ry)
+        .filter(|o| {
+            let (ox, oy) = mob_anchor(o);
+            (ox - cx).abs() <= rx && (oy - cy).abs() <= ry
+        })
         .count() as i64
 }
 
@@ -321,50 +343,70 @@ pub fn pick_best_mob<'a>(
     let in_range = mobs
         .iter()
         .copied()
-        .filter(|m| (st.cx - m.x).abs() <= rx && (st.cy - m.y).abs() <= ry)
+        .filter(|m| {
+            let (mx, my) = mob_anchor(m);
+            (st.cx - mx).abs() <= rx && (st.cy - my).abs() <= ry
+        })
         .max_by_key(|m| {
+            let (mx, my) = mob_anchor(m);
             let cluster = count_neighbors(m, mobs, rx, ry);
-            let hp_bonus = if m.max_hp > 0 && m.hp < m.max_hp { 150 } else { 0 };
-            let dist = (st.cx - m.x).abs() as i64 + (st.cy - m.y).abs() as i64;
+            let hp_bonus = if m.hp <= 1 {
+                2000
+            } else if m.max_hp > 0 && m.hp < m.max_hp {
+                600
+            } else {
+                0
+            };
+            let dist = (st.cx - mx).abs() as i64 + (st.cy - my).abs() as i64;
             cluster * 500 + hp_bonus - dist
         });
     if in_range.is_some() {
         return in_range;
     }
 
-    // Pha 2: Hết quái trong tầm -> quét mượt theo cụm gần nhất (không blink bật qua lại 700px khắp map)
+    // Pha 2: Hết quái trong tầm -> ưu tiên dứt điểm quái 1HP/mất máu, rồi quét mượt theo cụm gần nhất
     mobs.iter().copied().max_by_key(|m| {
-        let dist = (st.cx - m.x).abs() as i64 + (st.cy - m.y).abs() as i64;
+        let (mx, my) = mob_anchor(m);
+        let dist = (st.cx - mx).abs() as i64 + (st.cy - my).abs() as i64;
         let cluster = count_neighbors(m, mobs, rx, ry);
-        if tdlt_instant_blink {
-            cluster * 320 - dist
+        let hp_bonus = if m.hp <= 1 {
+            1200
+        } else if m.max_hp > 0 && m.hp < m.max_hp {
+            350
         } else {
-            cluster * 90 - dist
+            0
+        };
+        if tdlt_instant_blink {
+            cluster * 320 + hp_bonus - dist
+        } else {
+            cluster * 90 + hp_bonus - dist
         }
     })
 }
 
 pub fn compute_cluster_stand_x(primary: &MobState, mobs: &[&MobState], range_x: i16) -> i16 {
+    let (px, py) = mob_anchor(primary);
     if mobs.len() <= 1 {
-        return primary.x;
+        return px;
     }
     let safe_range = (range_x - 8).max(16);
     let span = ((safe_range as i32) * 2).clamp(80, 280);
-    let mut sum_x: i64 = primary.x as i64;
+    let mut sum_x: i64 = px as i64;
     let mut count: i64 = 1;
     for m in mobs {
         if m.mob_id == primary.mob_id {
             continue;
         }
-        if ((m.x - primary.x).abs() as i32) <= span && (m.y - primary.y).abs() <= 72 {
-            sum_x += m.x as i64;
+        let (mx, my) = mob_anchor(m);
+        if ((mx - px).abs() as i32) <= span && (my - py).abs() <= 72 {
+            sum_x += mx as i64;
             count += 1;
         }
     }
     let mut center = (sum_x / count) as i16;
-    let diff = center - primary.x;
+    let diff = center - px;
     if diff.abs() > safe_range {
-        center = primary.x + diff.signum() * safe_range;
+        center = px + diff.signum() * safe_range;
     }
     center
 }
@@ -390,6 +432,7 @@ pub fn fire_fast_attack(
         st.last_attack_sent_ms = now_ms;
         st.last_attack_mob_ids.clear();
         st.total_hits += 1;
+        st.analytics.on_shot_sent(now_ms);
         return;
     }
     if sk.template_id == 10 || sk.template_id == 11 {
@@ -398,6 +441,7 @@ pub fn fire_fast_attack(
         st.last_attack_sent_ms = now_ms;
         st.last_attack_mob_ids.clear();
         st.total_hits += 1;
+        st.analytics.on_shot_sent(now_ms);
         return;
     }
 
@@ -414,7 +458,8 @@ pub fn fire_fast_attack(
             if m.mob_id == primary.mob_id {
                 continue;
             }
-            if !tdlt_wide && ((m.x - st.cx).abs() > rx + 8 || (m.y - st.cy).abs() > ry + 6) {
+            let (mx, my) = mob_anchor(m);
+            if !tdlt_wide && ((mx - st.cx).abs() > rx + 8 || (my - st.cy).abs() > ry + 6) {
                 continue;
             }
             ids.push(m.mob_id);
@@ -426,6 +471,7 @@ pub fn fire_fast_attack(
     st.last_attack_sent_ms = now_ms;
     st.last_attack_mob_ids = ids;
     st.total_hits += 1;
+    st.analytics.on_shot_sent(now_ms);
 }
 
 pub fn try_pick_item(
@@ -507,6 +553,16 @@ pub fn item_star_count(it: &ItemSlot) -> i32 {
     it.options.iter().find(|o| o.id == 107).map(|o| o.param).unwrap_or(0)
 }
 
+/// Chờ ổn định 350ms ngay sau RESET_POINT (khớp C# GameOps.IsResetPointSettling).
+pub fn is_reset_point_settling(last_reset_point_ms: i64, now_ms: i64) -> bool {
+    last_reset_point_ms > 0 && now_ms - last_reset_point_ms < 350
+}
+
+/// Khóa tạm blink TĐLT 8s chỉ khi dính >= 2 RESET_POINT trong cửa sổ 15s (khớp C# GameOps.IsTdltBlinkPaused).
+pub fn is_tdlt_blink_paused(recent_reset_point_count: u32, last_reset_point_ms: i64, now_ms: i64) -> bool {
+    last_reset_point_ms > 0 && recent_reset_point_count >= 2 && now_ms - last_reset_point_ms < 8_000
+}
+
 pub fn step_tdlt_blink(
     st: &mut SessionState,
     last_move_ms: &mut i64,
@@ -516,8 +572,10 @@ pub fn step_tdlt_blink(
     now_ms: i64,
     out_pkts: &mut Vec<Packet>,
 ) -> bool {
-    let blink_paused = st.reset_point_count >= 2 && now_ms - st.last_reset_point_ms < 8_000;
-    if blink_paused {
+    if is_reset_point_settling(st.last_reset_point_ms, now_ms) {
+        return false;
+    }
+    if is_tdlt_blink_paused(st.recent_reset_point_count, st.last_reset_point_ms, now_ms) {
         return step_move_bounded(st, last_move_ms, dst_x, dst_y, 108, snap_floor, now_ms, out_pkts);
     }
     if now_ms - *last_move_ms < 90 {
@@ -533,6 +591,9 @@ pub fn step_tdlt_blink(
             ny = grid.find_floor_y(&st.tile_types, nx, ny);
         }
     }
+    if st.cx == nx && st.cy == ny && st.cx_send == nx && st.cy_send == ny {
+        return true;
+    }
     st.cdir = if nx >= st.cx { 1 } else { -1 };
     st.cx = nx;
     st.cy = ny;
@@ -542,6 +603,7 @@ pub fn step_tdlt_blink(
     true
 }
 
+/// Di chuyển có giới hạn bước + BFS địa hình chuẩn 1-1 `GameOps.TeleportTo` (chống kẹt bậc cao M10 / dốc / RESET_POINT).
 pub fn step_move_bounded(
     st: &mut SessionState,
     last_move_ms: &mut i64,
@@ -552,25 +614,19 @@ pub fn step_move_bounded(
     now_ms: i64,
     out_pkts: &mut Vec<Packet>,
 ) -> bool {
-    if now_ms - *last_move_ms < 95 {
+    if is_reset_point_settling(st.last_reset_point_ms, now_ms) {
+        return false;
+    }
+    if *last_move_ms > 0 && now_ms - *last_move_ms < 95 {
         return false;
     }
     *last_move_ms = now_ms;
-    let dx = (dst_x - st.cx).clamp(-max_hop, max_hop);
-    let dy = (dst_y - st.cy).clamp(-max_hop, max_hop);
-    let nx = (st.cx + dx).max(24);
-    let mut ny = (st.cy + dy).max(24);
-    if snap_floor {
-        if let Some(grid) = &st.map_grid {
-            ny = grid.find_floor_y(&st.tile_types, nx, ny);
-        }
-    }
-    st.cdir = if nx >= st.cx { 1 } else { -1 };
-    st.cx = nx;
-    st.cy = ny;
-    st.cx_send = nx;
-    st.cy_send = ny;
-    out_pkts.push(tx::char_move(!snap_floor, nx, Some(ny)));
+    let eff_hop = if is_tdlt_blink_paused(st.recent_reset_point_count, st.last_reset_point_ms, now_ms) {
+        max_hop.min(64)
+    } else {
+        max_hop
+    };
+    let _arrived = teleport_to_capped(st, dst_x, dst_y, snap_floor, eff_hop, out_pkts);
     true
 }
 
@@ -677,5 +733,46 @@ mod tests {
         let (p_fb, _, ks_fb) = select_combat_target(&st, &only_low, 100, 100, true, 50, 6000).unwrap();
         assert!(ks_fb);
         assert_eq!(p_fb.mob_id, 4);
+    }
+
+    #[test]
+    fn step_move_bounded_climbs_multi_tier_m10_ledge_without_y_trap() {
+        use crate::world::shared::MapGrid;
+        // Mô phỏng địa hình 2 tầng như Thung lũng Namếc (M10):
+        // Sàn dưới y = 384 (row 16), bậc trên y = 240 (row 10, cao hơn 144px > max_hop 108px!)
+        let w = 40usize;
+        let h = 20usize;
+        let mut tiles = vec![0i32; w * h];
+        for x in 0..w {
+            tiles[16 * w + x] = 2 | 4096; // T_TOP | T_SOLIDGROUND (y=384)
+            for y in 17..h {
+                tiles[y * w + x] = 4096;
+            }
+        }
+        // Bậc cao ở x = 18..35, row 10 (y=240)
+        for x in 18..35 {
+            tiles[10 * w + x] = 2; // T_TOP one-way ledge
+        }
+        let mut st = SessionState::default();
+        st.map_id = 10;
+        st.cx = 200;
+        st.cy = 384;
+        st.map_grid = Some(Arc::new(MapGrid { tmw: w as u16, tmh: h as u16, maps: vec![0; w * h] }));
+        st.tile_types = tiles;
+
+        let mut last_move = 0i64;
+        let mut out = Vec::new();
+        for step in 0..12 {
+            let now = 1000 + step * 110;
+            step_move_bounded(&mut st, &mut last_move, 600, 240, 108, true, now, &mut out);
+            if (st.cx - 600).abs() <= 48 && (st.cy - 240).abs() <= 48 {
+                break;
+            }
+        }
+        assert!(
+            (st.cx - 600).abs() <= 48 && (st.cy - 240).abs() <= 48,
+            "Up Chay must climb >108px ledge cleanly without Y-trap, ended at ({},{})",
+            st.cx, st.cy
+        );
     }
 }

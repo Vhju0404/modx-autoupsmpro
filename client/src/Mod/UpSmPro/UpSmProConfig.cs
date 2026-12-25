@@ -40,7 +40,7 @@ namespace Mod.UpSmPro
 
         // 2. Train mượt & Combo 27 Skill
         public string TrainMode = "tdlt";            // "tdlt" | "chay"
-        public bool TeleToMobTdlt = true;            // true = blink 1 gói không hoạt ảnh tàn sát cả khu
+        public bool TeleToMobTdlt = false;           // false = đứng 1 chỗ đánh toàn map (nhanh nhất); true = blink sát quái
         public bool FastAttackNoAnim = true;         // Xóa hoạt ảnh skillPaint, xả gói trực tiếp
         public string AttackPaceMode = "auto";       // "auto" | "safe_pc" | "turbo"
         public string AttackSkillMode = "melee_only";// "punch_only" | "melee_only" | "all" | "slots"

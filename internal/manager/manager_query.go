@@ -44,6 +44,9 @@ func (m *Manager) Snapshot() model.AppStateSnapshot {
 			if len(ex.RecentEvents) > 0 {
 				rt.RecentEvents = append([]string(nil), ex.RecentEvents...)
 			}
+			if len(ex.Stats.MobBreakdown) > 0 {
+				rt.Stats.MobBreakdown = append([]model.MobTypeStat(nil), ex.Stats.MobBreakdown...)
+			}
 		} else {
 			rt = model.AccountRuntime{AccountID: a.ID, Status: "stopped", MapID: -1, ZoneID: -1}
 		}
@@ -105,6 +108,18 @@ func (m *Manager) AddLog(level, account, msg string) {
 }
 
 func (m *Manager) SendHotCommand(accountID, action string, extra map[string]interface{}) error {
+	if action == "trim_memory" {
+		m.mu.RLock()
+		rpid := m.relayPIDs[accountID]
+		m.mu.RUnlock()
+		if rpid > 0 {
+			desktop.TrimProcessWorkingSet(rpid)
+		}
+		if m.swarm != nil && m.swarm.PID() > 0 {
+			desktop.TrimProcessWorkingSet(m.swarm.PID())
+		}
+		return nil
+	}
 	if m.hub == nil || !m.hub.IsConnected(accountID) {
 		return fmt.Errorf("tài khoản %s chưa kết nối", accountID)
 	}
@@ -116,6 +131,47 @@ func (m *Manager) SendHotCommand(accountID, action string, extra map[string]inte
 }
 
 func (m *Manager) BroadcastHotCommand(action string, extra map[string]interface{}) {
+	if action == "trim_memory" {
+		m.mu.RLock()
+		var pids []int
+		for _, pid := range m.relayPIDs {
+			if pid > 0 {
+				pids = append(pids, pid)
+			}
+		}
+		m.mu.RUnlock()
+		if m.swarm != nil && m.swarm.PID() > 0 {
+			pids = append(pids, m.swarm.PID())
+		}
+		for _, pid := range pids {
+			desktop.TrimProcessWorkingSet(pid)
+		}
+		return
+	}
+	if action == "resize" {
+		w, _ := extra["width"].(int)
+		h, _ := extra["height"].(int)
+		if w >= 120 && h >= 90 {
+			m.mu.Lock()
+			var relayHwnds []uintptr
+			for id, pid := range m.relayPIDs {
+				if pid > 0 && desktop.IsProcessAlive(pid) {
+					rh := m.relayHWNDs[id]
+					if rh == 0 {
+						rh = desktop.FindMainWindowByPID(pid)
+						m.relayHWNDs[id] = rh
+					}
+					if rh != 0 {
+						relayHwnds = append(relayHwnds, rh)
+					}
+				}
+			}
+			m.mu.Unlock()
+			for _, rh := range relayHwnds {
+				desktop.ResizeWindow(rh, w, h)
+			}
+		}
+	}
 	if m.hub == nil {
 		return
 	}
@@ -128,13 +184,8 @@ func (m *Manager) BroadcastHotCommand(action string, extra map[string]interface{
 
 func (m *Manager) FocusWindow(accountID string) bool {
 	m.mu.RLock()
-	rt, ok := m.runtimes[accountID]
-	var hwnd uintptr
-	var pid int
-	if ok {
-		hwnd = rt.HWND
-		pid = rt.PID
-	}
+	hwnd := m.relayHWNDs[accountID]
+	pid := m.relayPIDs[accountID]
 	m.mu.RUnlock()
 	if hwnd == 0 && pid > 0 {
 		hwnd = desktop.FindMainWindowByPID(pid)
@@ -152,15 +203,20 @@ func (m *Manager) ArrangeAllWindows() int {
 	var hwnds []uintptr
 	m.mu.Lock()
 	for _, a := range accs {
-		rt, ok := m.runtimes[a.ID]
-		if !ok || rt.RunningMode == "headless" || rt.PID <= 0 {
+		rpid := m.relayPIDs[a.ID]
+		if rpid <= 0 || !desktop.IsProcessAlive(rpid) {
 			continue
 		}
-		if rt.HWND == 0 {
-			rt.HWND = desktop.FindMainWindowByPID(rt.PID)
+		rh := m.relayHWNDs[a.ID]
+		if rh == 0 {
+			rh = desktop.FindMainWindowByPID(rpid)
+			m.relayHWNDs[a.ID] = rh
 		}
-		if rt.HWND != 0 {
-			hwnds = append(hwnds, rt.HWND)
+		if rh != 0 {
+			if rt, ok := m.runtimes[a.ID]; ok {
+				rt.HWND = rh
+			}
+			hwnds = append(hwnds, rh)
 		}
 	}
 	m.mu.Unlock()
@@ -209,9 +265,19 @@ func (m *Manager) SetPrivacyMode(on bool) {
 		if rt != nil {
 			hwnd = rt.HWND
 		}
+		rhwnd := m.relayHWNDs[a.ID]
+		rpid := m.relayPIDs[a.ID]
 		m.mu.RUnlock()
 		if hwnd != 0 {
 			desktop.SetWindowTitle(hwnd, m.windowTitleForAccount(a, sv, on))
+		}
+		if rpid > 0 && desktop.IsProcessAlive(rpid) {
+			if rhwnd == 0 {
+				rhwnd = desktop.FindMainWindowByPID(rpid)
+			}
+			if rhwnd != 0 {
+				desktop.SetWindowTitle(rhwnd, m.windowTitleForAccount(a, sv, on))
+			}
 		}
 		_ = m.SendHotCommand(a.ID, "set_privacy", map[string]interface{}{"enabled": on})
 	}

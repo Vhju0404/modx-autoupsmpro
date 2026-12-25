@@ -185,6 +185,55 @@ pub struct StaticMeta {
     pub items: HashMap<i16, ItemTemplateMeta>,
 }
 
+#[derive(Default, Clone)]
+pub struct RawStaticRelayCache {
+    pub small_ver_pkt: Option<Vec<u8>>,
+    pub client_info_pkt: Option<Vec<u8>>,
+    pub img_src_pkt: Option<Vec<u8>>,
+    pub bg_ver_pkt: Option<Vec<u8>>,
+    pub bg_item_pkt: Option<Vec<u8>>,
+    pub tile_set_pkt: Option<Vec<u8>>,
+    pub version_pkt: Option<Vec<u8>>,
+    pub update_data_pkt: Option<Vec<u8>>,
+    pub update_map_pkt: Option<Vec<u8>>,
+    pub update_skill_pkt: Option<Vec<u8>>,
+    pub item_sync_pkts: Vec<(i8, Vec<u8>)>,
+}
+
+impl RawStaticRelayCache {
+    pub fn record_packet(&mut self, cmd: i8, data: &[u8]) {
+        match cmd {
+            -111 => self.small_ver_pkt = Some(data.to_vec()),
+            -29 if data.first() == Some(&2) => self.client_info_pkt = Some(data.to_vec()),
+            -77 => self.img_src_pkt = Some(data.to_vec()),
+            -93 => self.bg_ver_pkt = Some(data.to_vec()),
+            -31 => self.bg_item_pkt = Some(data.to_vec()),
+            -82 => self.tile_set_pkt = Some(data.to_vec()),
+            -87 => self.update_data_pkt = Some(data.to_vec()),
+            -28 => match data.first().copied() {
+                Some(4) => self.version_pkt = Some(data.to_vec()),
+                Some(6) => self.update_map_pkt = Some(data.to_vec()),
+                Some(7) => self.update_skill_pkt = Some(data.to_vec()),
+                Some(8) => {
+                    if data.get(2).copied() == Some(0) {
+                        self.item_sync_pkts.clear();
+                    }
+                    if self.item_sync_pkts.len() < 12 {
+                        self.item_sync_pkts.push((-28, data.to_vec()));
+                    }
+                }
+                _ => {}
+            },
+            12 if data.first() == Some(&0) => {
+                if !self.item_sync_pkts.iter().any(|(c, _)| *c == 12) && self.item_sync_pkts.len() < 12 {
+                    self.item_sync_pkts.push((12, data.to_vec()));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Read-only / write-once shared data across ALL sessions in the process (`Arc<SharedWorld>`).
 #[allow(dead_code)]
 pub struct SharedWorld {
@@ -193,9 +242,21 @@ pub struct SharedWorld {
     pub tile_sets: RwLock<TileSetTable>,
     pub map_grids: RwLock<HashMap<u16, Arc<MapGrid>>>,
     pub meta: RwLock<StaticMeta>,
+    pub raw_static: RwLock<RawStaticRelayCache>,
 }
 
 impl SharedWorld {
+    pub fn empty() -> Arc<Self> {
+        Arc::new(Self {
+            assets_res_dir: PathBuf::new(),
+            info_blob: Vec::new(),
+            tile_sets: RwLock::new(TileSetTable::default()),
+            map_grids: RwLock::new(HashMap::new()),
+            meta: RwLock::new(StaticMeta::default()),
+            raw_static: RwLock::new(RawStaticRelayCache::default()),
+        })
+    }
+
     pub fn load(assets_res_dir: &Path) -> Arc<Self> {
         let info_path = assets_res_dir.join("info");
         let info_blob = fs::read(&info_path).unwrap_or_default();
@@ -234,6 +295,7 @@ impl SharedWorld {
             tile_sets: RwLock::new(TileSetTable::default()),
             map_grids: RwLock::new(grids),
             meta: RwLock::new(StaticMeta::default()),
+            raw_static: RwLock::new(RawStaticRelayCache::default()),
         })
     }
 

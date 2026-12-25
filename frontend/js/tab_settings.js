@@ -91,7 +91,7 @@ window.TAB_SETTINGS = {
           </div>
           <div class="form-field"><label>Chế độ chạy mặc định</label>
             <select id="sDefHeadless">
-              <option value="0" ${!cfg.headless ? "selected" : ""}>👁 Hiện cửa sổ (.NET ~13MB)</option>
+              <option value="0" ${!cfg.headless ? "selected" : ""}>👁 Hiện cửa sổ (Pure Rust 30 FPS)</option>
               <option value="1" ${cfg.headless ? "selected" : ""}>👻 Chạy ẩn (Rust IOCP ~1MB)</option>
             </select>
           </div>

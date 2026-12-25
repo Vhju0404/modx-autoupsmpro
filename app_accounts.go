@@ -265,3 +265,22 @@ func (a *App) handleSwitchMode(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true})
 }
+
+func (a *App) handleOpenSoi(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "chỉ hỗ trợ POST")
+		return
+	}
+	var req struct {
+		AccountID string `json:"account_id"`
+	}
+	if err := decodeJSON(r, &req); err != nil || req.AccountID == "" {
+		writeJSONError(w, http.StatusBadRequest, "thiếu account_id")
+		return
+	}
+	if err := a.Manager.OpenRelayViewer(req.AccountID); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true})
+}

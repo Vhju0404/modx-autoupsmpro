@@ -1,16 +1,16 @@
-# Hướng Dẫn Sử Dụng Nhanh — Tool Up Vàng & Up Sức Mạnh Pro v2.5.3
+# Hướng Dẫn Sử Dụng Nhanh — Tool Up Vàng & Up Sức Mạnh Pro v2.6.2-beta (Pure Rust 30 FPS · 0ms Ẩn⇄Hiện)
 
-## 1. Giải Nén & Khởi Chạy (Hỗ Trợ Win 7 / Win Server 2012+ / Win 10 / 11)
-1. Chuột phải vào file `ModX_HTeam_AutoUpSMPro_v250_Public.zip` → chọn **Extract All (Giải nén)** ra thư mục riêng (vd `C:\ModX_UpVangUpSM\`) — không chạy trực tiếp trong WinRAR.
-2. Mở `ModX_HTeam_AutoUpSMPro.exe`.
+## 1. Giải Nén & Khởi Chạy (Hỗ Trợ Win Server 2012 R2 / Win 10 / Win 11 — 0 .NET)
+1. Chuột phải vào file `ModX_HTeam_AutoUpSMPro_v262_Beta.zip` → chọn **Extract All (Giải nén)** ra thư mục riêng (vd `C:\ModX_UpVangUpSM\`) — không chạy trực tiếp trong WinRAR.
+2. Mở `ModX_HTeam_AutoUpSMPro.exe` (không cần cài .NET Runtime).
 3. Web QLTK sẽ tự mở tại `http://127.0.0.1:20309` (thu gọn xuống khay hệ thống khi đóng tab trình duyệt, dàn acc vẫn treo bình thường).
 
 ## 2. Thêm Tài Khoản, Rải Map Nhanh & Chuyển Nóng Hiện ⇄ Ẩn Tab
 - Tab **Tài Khoản** → bấm **+ Thêm Acc** hoặc **📥 Nhập Nhiều** (`user|pass|sv1` hoặc `user|pass|sv1|khu|mapId`, hỗ trợ đủ 21 server TeaMobi + nút **🌐 Server** thêm server riêng).
 - Bấm nút **🗺 Tên Map · K..** ngay trên từng dòng acc để đổi nhanh Map/Khu riêng (gõ tên tiếng Việt không dấu để lọc nhanh, vd `hang khi den`, `nguc tu`).
 - Bấm **🗺 Gán / Rải Map** trên thanh công cụ để gán chung 1 bãi hoặc **rải đều mỗi acc 1 map** theo danh sách bãi chọn; bấm **🔀 Chia Khu** để chia đều khu 1 chạm.
-- Bấm **👁 Chạy Hiện** để mở cửa sổ game trực quan (`.NET 10 Win32`, ~13 MB RAM) hoặc **👻 Chạy Ẩn** để treo siêu nhẹ bằng `Rust IOCP` (`nro-swarm.exe`, ~1 MB RAM/acc, 0% GPU, chạy mượt cả VPS Win Server 2012/2012 R2).
-- Bấm nút **👁 / 👻** ngay trên từng dòng acc để **chuyển nóng 1-click** giữa soi trực tiếp và chạy ẩn bất kỳ lúc nào.
+- Bấm **👁 Chạy Hiện** hoặc **👻 Chạy Ẩn** đều dùng chung **1 lõi Rust IOCP (`game\nro-swarm.exe`) duy nhất**. Bấm **👁 Hiện** / **👻 Ẩn** hoặc đóng dấu `X` cửa sổ game sẽ **chuyển chế độ 0ms không ngắt mạng, không relog, không mất khu** — full icon Hành Trang & quái rõ nét 30 FPS (phím nóng `F2` HUD / `F3` Chơi tay / `F4` Eco-Màn đen / `F5` Khu / `F6` Lưu Goback / `F7` Reset đo; lệnh chat `/k5`, `/go10`, `/stopgo`, `/goback`, `/resetstats`, `/pace`, `/tdlt`, `/td`, `/help`).
+- Mặc định bật **TĐLT Đứng im 1 chỗ đánh toàn map** (ẩn hoạt ảnh tối ưu tốc độ quái/phút lâu dài), và vẫn có tùy chọn tick dịch chuyển theo quái trong tab **Train & Combo Pro**.
 
 ## 3. Cấu Hình Up Vàng, KS Vàng Theo % HP, AIMD & Goback
 - Tab **Train & Combo Pro**:

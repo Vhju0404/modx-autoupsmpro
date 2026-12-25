@@ -82,7 +82,8 @@ func NormalizeSettings(cfg model.Settings) model.Settings {
 	if cfg.WebPort <= 1024 || cfg.WebPort > 65535 {
 		cfg.WebPort = def.WebPort
 	}
-	if strings.TrimSpace(cfg.GameExePath) == "" || !strings.HasSuffix(strings.ToLower(strings.TrimSpace(cfg.GameExePath)), "nroclient250.exe") {
+	exeLow := strings.ToLower(strings.TrimSpace(cfg.GameExePath))
+	if exeLow == "" || strings.HasSuffix(exeLow, "nroclient250.exe") || !strings.HasSuffix(exeLow, "nro-client.exe") {
 		cfg.GameExePath = def.GameExePath
 	}
 	if cfg.WindowWidth <= 0 {

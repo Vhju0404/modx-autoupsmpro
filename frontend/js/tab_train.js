@@ -114,7 +114,7 @@ window.TAB_TRAIN = {
           <div class="form-grid">
             <div class="form-field"><label>Chế độ Train</label>
               <select id="tTrainMode">
-                <option value="tdlt" ${cfg.train_mode === "tdlt" ? "selected" : ""}>🟢 Dùng TĐLT (Blink 0 hoạt ảnh tàn sát cả khu)</option>
+                <option value="tdlt" ${cfg.train_mode === "tdlt" ? "selected" : ""}>🟢 Dùng TĐLT (Đứng 1 chỗ đánh toàn map — nhanh nhất, 0 giật)</option>
                 <option value="chay" ${cfg.train_mode === "chay" ? "selected" : ""}>🏃 Up Chay (Không TĐLT, lướt cụm quái mượt)</option>
               </select>
             </div>
@@ -146,7 +146,7 @@ window.TAB_TRAIN = {
           </div>
           <div class="toggle-row">
             <label class="chk-pill"><input type="checkbox" id="tNoAnim" ${cfg.fast_attack_no_anim ? "checked" : ""} /> Xóa hoạt ảnh skill &amp; xả gói trực tiếp</label>
-            <label class="chk-pill"><input type="checkbox" id="tTeleTdlt" ${cfg.tele_to_mob_tdlt !== false ? "checked" : ""} /> Tàn sát cả khu — Blink 0 hoạt ảnh tới mọi quái (TĐLT)</label>
+            <label class="chk-pill" title="Mặc định TẮT để đứng 1 chỗ đánh toàn map (0 gửi bước đi, nhanh & ít miss nhất). Chỉ bật khi muốn nhảy sát từng con quái."><input type="checkbox" id="tTeleTdlt" ${cfg.tele_to_mob_tdlt ? "checked" : ""} /> Blink sát từng quái khi dùng TĐLT (tắt = đứng 1 chỗ đánh toàn map)</label>
             <label class="chk-pill"><input type="checkbox" id="tUseTdlt" ${cfg.use_tdlt_if_have ? "checked" : ""} /> Tự bật TĐLT trong túi (521/1523/1524)</label>
             <label class="chk-pill"><input type="checkbox" id="tBuyTdlt" ${cfg.auto_buy_tdlt ? "checked" : ""} /> Tự qua Santa mua TĐLT (521)</label>
           </div>

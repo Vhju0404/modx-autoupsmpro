@@ -46,6 +46,8 @@ type TelemetryPayload struct {
 	Gold          int64             `json:"gold"`
 	GoldBars      int               `json:"gold_bars"`
 	Gems          int               `json:"gems"`
+	Luong         int               `json:"luong"`
+	LuongKhoa     int               `json:"luong_khoa"`
 	BagFree       int               `json:"bag_free"`
 	BagMax        int               `json:"bag_max"`
 	TdltActive    bool              `json:"tdlt_active"`

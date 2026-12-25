@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use crate::bot::stats_combat::CombatAnalytics;
 use crate::world::shared::MapGrid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -277,6 +278,10 @@ pub struct SessionState {
     pub hp_potion: i32,
     pub c_flag: i8,
     pub is_fused: bool,
+    pub can_auto_play: bool,
+    pub protect_eff: bool,
+    pub is_monkey: bool,
+    pub has_mob_me: bool,
     pub transport_pending: bool,
     pub transport_sent: bool,
     pub transport_ready_at_ms: i64,
@@ -324,6 +329,9 @@ pub struct SessionState {
     pub pending_drop_confirm: Option<(i8, i8, i8)>,
     pub client_input: Option<ClientInputState>,
     pub captcha: Option<CaptchaState>,
+    pub captcha_seq: u32,
+    pub captcha_exploded_event: bool,
+    pub captcha_attack_event: bool,
     pub choose_chars: Vec<(i32, String)>,
     pub clan_candidates: Vec<(i32, String, i32, i32)>,
     pub trade: TradeWireState,
@@ -335,17 +343,20 @@ pub struct SessionState {
     pub pending_info_queue: Vec<String>,
     pub pending_maint_queue: Vec<String>,
     pub kyc_have_name: i8,
+    pub login_retry_after_ms: i64,
     pub is_loading_map: bool,
     pub total_hits: u64,
     pub last_exp_ms: i64,
     pub last_power_seen: i64,
     pub reset_point_count: u32,
+    pub recent_reset_point_count: u32,
     pub last_reset_point_ms: i64,
     pub last_attack_sent_ms: i64,
     pub last_hit_confirm_ms: i64,
     pub last_attack_mob_ids: Vec<u8>,
     pub mobs_killed: u64,
     pub rival_attack_until_ms: i64,
+    pub analytics: CombatAnalytics,
 }
 
 impl Default for SessionState {
@@ -394,6 +405,10 @@ impl Default for SessionState {
             hp_potion: 0,
             c_flag: 0,
             is_fused: false,
+            can_auto_play: false,
+            protect_eff: false,
+            is_monkey: false,
+            has_mob_me: false,
             transport_pending: false,
             transport_sent: false,
             transport_ready_at_ms: 0,
@@ -435,6 +450,9 @@ impl Default for SessionState {
             pending_drop_confirm: None,
             client_input: None,
             captcha: None,
+            captcha_seq: 0,
+            captcha_exploded_event: false,
+            captcha_attack_event: false,
             choose_chars: Vec::new(),
             clan_candidates: Vec::new(),
             trade: TradeWireState::default(),
@@ -444,22 +462,39 @@ impl Default for SessionState {
             pending_info_queue: Vec::new(),
             pending_maint_queue: Vec::new(),
             kyc_have_name: 0,
+            login_retry_after_ms: 0,
             is_loading_map: false,
             total_hits: 0,
             last_exp_ms: 0,
             last_power_seen: 0,
             reset_point_count: 0,
+            recent_reset_point_count: 0,
             last_reset_point_ms: 0,
             last_attack_sent_ms: 0,
             last_hit_confirm_ms: 0,
             last_attack_mob_ids: Vec::new(),
             mobs_killed: 0,
             rival_attack_until_ms: 0,
+            analytics: CombatAnalytics::default(),
         }
     }
 }
 
 impl SessionState {
+    /// Ghi nhận gói RESET_POINT (cmd=46) với cửa sổ trượt 15s (khớp 1-1 C# GameOps.NotifyResetPoint)
+    /// để không khóa blink vĩnh viễn khi đứng lì trong 1 khu nhiều phút.
+    pub fn record_reset_point(&mut self, now_ms: i64) {
+        self.recent_reset_point_count = if self.last_reset_point_ms > 0
+            && now_ms - self.last_reset_point_ms <= 15_000
+        {
+            self.recent_reset_point_count.saturating_add(1)
+        } else {
+            1
+        };
+        self.reset_point_count = self.reset_point_count.saturating_add(1);
+        self.last_reset_point_ms = now_ms;
+    }
+
     pub fn has_entered_world(&self) -> bool {
         self.phase == ScreenPhase::InWorld && !self.char_name.is_empty()
     }
@@ -531,7 +566,18 @@ impl SessionState {
     pub fn count_other_players(&self) -> usize {
         self.others
             .iter()
-            .filter(|c| c.char_id > 0 && c.char_id != self.char_id && !c.is_die)
+            .filter(|c| {
+                if c.char_id == self.char_id || c.char_id == -self.char_id || c.is_die {
+                    return false;
+                }
+                if c.char_id > 0 {
+                    return true;
+                }
+                // Đệ tử người khác đang farm khu (-100M < cid < 0, tên bắt đầu bằng '$'/'#', không phải NPC sự kiện -1B)
+                c.char_id > -100_000_000
+                    && c.type_pk != 5
+                    && (c.name.starts_with('$') || c.name.starts_with('#'))
+            })
             .count()
     }
 
@@ -553,6 +599,11 @@ impl SessionState {
 
     pub fn has_item_time(&self, icon_id: i16, now_ms: i64) -> bool {
         self.item_times.get(&icon_id).map(|&exp| exp > now_ms).unwrap_or(false)
+    }
+
+    /// SSOT TĐLT active check matching C# `UpSmProCombatHelper.IsTdltActive` (`cmd=-116 || icon 4387`).
+    pub fn is_tdlt_active(&self, now_ms: i64) -> bool {
+        self.can_auto_play || self.has_item_time(4387, now_ms)
     }
 
     pub fn is_in_private_map(&self) -> bool {

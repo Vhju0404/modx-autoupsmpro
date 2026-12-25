@@ -29,6 +29,7 @@ pub fn handle_map_info(
     st.magic_tree = MagicTreeState::default();
     st.others.clear();
     st.rival_attack_until_ms = 0;
+    st.analytics.clear_map_life();
     st.items.clear();
     st.mobs.clear();
     st.npcs.clear();
@@ -169,6 +170,7 @@ pub fn parse_load_info_map(
 
     st.is_loading_map = false;
     st.reset_point_count = 0;
+    st.recent_reset_point_count = 0;
     st.last_reset_point_ms = 0;
     st.map_entered_ms = now_ms;
     if matches!(st.map_id, 21..=23) && st.hp > 0 {
@@ -325,18 +327,60 @@ pub fn parse_other_char(cid: i32, clan_id: i32, rd: &mut Reader<'_>) -> io::Resu
     })
 }
 
+pub fn handle_other_attack_packet(
+    cmd: i8,
+    rd: &mut Reader<'_>,
+    st: &mut SessionState,
+    now_ms: i64,
+) -> io::Result<()> {
+    let cid = rd.read_i32()?;
+    if st.is_rival_attacker(cid) {
+        st.rival_attack_until_ms = now_ms + crate::bot::combat::RIVAL_ATTACK_WINDOW_MS;
+    }
+    if st.char_id > 0 && cid == -st.char_id {
+        let _skill_id = rd.read_u8()?;
+        let mut mob_ids = Vec::new();
+        if cmd == -4 {
+            let n = rd.read_i8()?.clamp(0, 10) as usize;
+            for _ in 0..n {
+                if let Ok(mid) = rd.read_u8() {
+                    mob_ids.push(mid);
+                }
+            }
+        } else {
+            while rd.remaining() > 0 && mob_ids.len() < 10 {
+                if let Ok(mid) = rd.read_u8() {
+                    mob_ids.push(mid);
+                } else {
+                    break;
+                }
+            }
+        }
+        st.analytics.on_pet_attack(mob_ids, now_ms);
+    }
+    Ok(())
+}
+
 pub fn handle_mob_packet(
     cmd: i8,
     rd: &mut Reader<'_>,
     st: &mut SessionState,
+    world: &Arc<SharedWorld>,
     now_ms: i64,
 ) -> io::Result<()> {
     match cmd {
         -9 | 45 => {
             let idx = rd.read_u8()? as usize;
             let hp = rd.read_i64()?;
-            if let Some(m) = st.mobs.get_mut(idx) {
+            let dmg = if cmd == -9 && rd.remaining() >= 8 { rd.read_i64().unwrap_or(1) } else { 0 };
+            let (mob_id, tpl_id, prev_hp) = if let Some(m) = st.mobs.get_mut(idx) {
+                let php = m.hp;
                 m.hp = hp;
+                if cmd == -9 && dmg == 0 {
+                    // Controller.cs:4179 parity: dmg == 0 resets mob position to spawn anchor
+                    m.x = m.x_first;
+                    m.y = m.y_first;
+                }
                 if cmd == -9 && hp <= 0 {
                     m.is_die = true;
                     m.status = 0;
@@ -344,53 +388,91 @@ pub fn handle_mob_packet(
                     m.is_die = false;
                     m.status = 5;
                 }
-                if st.last_attack_sent_ms > 0
-                    && now_ms - st.last_attack_sent_ms <= 650
-                    && (st.last_attack_mob_ids.contains(&m.mob_id)
-                        || (st.last_attack_mob_ids.is_empty() && st.count_other_players() == 0))
-                {
+                (Some(m.mob_id), m.template_id, php)
+            } else {
+                (None, -1, 0)
+            };
+            // Controller.cs:4156 parity: cmd=-9 with dmg==1 is periodic mob HP regen tick, NOT a player hit.
+            if cmd == -9 && dmg == 1 {
+                return Ok(());
+            }
+            if let Some(mid) = mob_id {
+                // TeaMobi server sends an automatic follow-up cmd=-9 (hp=1, dmg=0) ~300ms after a mob drops to 1 HP.
+                if cmd == -9 && dmg == 0 && st.analytics.is_1hp_followup_echo(mid, hp, prev_hp, now_ms) {
+                    return Ok(());
+                }
+                if cmd == -9 && dmg > 1 && hp == 1 {
+                    st.analytics.note_mob_dropped_to_1hp(mid, now_ms);
+                }
+                let ours = st.last_attack_sent_ms > 0
+                    && now_ms - st.last_attack_sent_ms <= 800
+                    && (st.last_attack_mob_ids.contains(&mid)
+                        || (st.last_attack_mob_ids.is_empty() && st.count_other_players() == 0));
+                let pet_hit = !ours && st.analytics.is_recent_pet_target(mid, now_ms);
+                if ours {
                     st.last_hit_confirm_ms = now_ms;
+                }
+                if cmd == 45 {
+                    st.analytics.on_mob_miss(ours);
+                } else {
+                    let tname = world.mob_name(tpl_id);
+                    st.analytics.on_mob_hit(mid, tpl_id, &tname, dmg, ours, pet_hit);
                 }
             }
         }
         -12 => {
             let idx = rd.read_u8()? as usize;
-            let (mx, my, mob_id, was_alive) = if let Some(m) = st.mobs.get_mut(idx) {
+            let (mx, my, mob_id, tpl_id, prev_hp, max_hp, was_alive) = if let Some(m) = st.mobs.get_mut(idx) {
                 let alive = !m.is_die && m.status != 0;
+                let php = m.hp;
+                let mhp = m.max_hp;
                 m.hp = 0;
                 m.is_die = true;
                 m.status = 0;
-                (m.x, m.y, m.mob_id, alive)
+                (m.x, m.y, m.mob_id, m.template_id, php, mhp, alive)
             } else {
-                (0, 0, idx as u8, false)
+                (0, 0, idx as u8, -1, 0, 0, false)
             };
-            if was_alive && st.last_attack_sent_ms > 0 && now_ms - st.last_attack_sent_ms <= 650 {
-                let ours = st.last_attack_mob_ids.contains(&mob_id)
-                    || (st.last_attack_mob_ids.is_empty()
-                        && (st.count_other_players() == 0
-                            || ((mx - st.cx).abs() <= 240 && (my - st.cy).abs() <= 180)));
+            if was_alive {
+                let ours = st.last_attack_sent_ms > 0
+                    && now_ms - st.last_attack_sent_ms <= 800
+                    && (st.last_attack_mob_ids.contains(&mob_id)
+                        || (st.last_attack_mob_ids.is_empty()
+                            && (st.count_other_players() == 0
+                                || ((mx - st.cx).abs() <= 240 && (my - st.cy).abs() <= 180))));
+                let pet_kill = !ours && st.analytics.is_recent_pet_target(mob_id, now_ms);
                 if ours {
                     st.last_hit_confirm_ms = now_ms;
+                }
+                let tname = world.mob_name(tpl_id);
+                if st.analytics.on_mob_die(mob_id, tpl_id, &tname, prev_hp, max_hp, ours, pet_kill, now_ms) {
                     st.mobs_killed += 1;
                 }
+            } else {
+                st.analytics.on_mob_respawn(mob_id);
             }
             if rd.remaining() >= 9 {
                 let _dmg = rd.read_i64()?;
                 let _crit = rd.read_bool()?;
-                if let Ok(cnt) = rd.read_u8() {
-                    for _ in 0..cnt {
+                if let Ok(cnt) = rd.read_i8() {
+                    for _ in 0..cnt.max(0) {
+                        if rd.remaining() < 12 {
+                            break;
+                        }
                         let imid = rd.read_i16()?;
                         let tid = rd.read_i16()?;
                         let ix = rd.read_i16()?;
                         let iy = rd.read_i16()?;
                         let pid = rd.read_i32()?;
-                        st.items.push(ItemMapState {
-                            item_map_id: imid,
-                            template_id: tid,
-                            x: if ix != 0 { ix } else { mx },
-                            y: if iy != 0 { iy } else { my },
-                            player_id: pid,
-                        });
+                        if !st.items.iter().any(|i| i.item_map_id == imid) {
+                            st.items.push(ItemMapState {
+                                item_map_id: imid,
+                                template_id: tid,
+                                x: if ix != 0 { ix } else { mx },
+                                y: if iy != 0 { iy } else { my },
+                                player_id: pid,
+                            });
+                        }
                     }
                 }
             }
@@ -415,6 +497,7 @@ pub fn handle_mob_packet(
                 m.max_hp = hp;
                 m.status = 5;
                 m.is_die = false;
+                st.analytics.on_mob_respawn(m.mob_id);
             }
         }
         -11 => {
@@ -446,87 +529,84 @@ fn revive_mob_if_marked_dead(st: &mut SessionState, idx: usize) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn hex_bytes(s: &str) -> Vec<u8> {
-        (0..s.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
-            .collect()
+/// Decode `cmd=74` (`NPC_CHANGE` — mob dies and transforms into a ground item): mirrors `Controller.cs:4328-4351`.
+pub fn handle_mob_change_drop(
+    rd: &mut Reader<'_>,
+    st: &mut SessionState,
+    world: &Arc<SharedWorld>,
+    now_ms: i64,
+) -> io::Result<()> {
+    let idx = rd.read_u8()? as usize;
+    let (mx, my, mob_id, tpl_id, prev_hp, max_hp, was_alive) = if let Some(m) = st.mobs.get_mut(idx) {
+        let alive = !m.is_die && m.status != 0;
+        let php = m.hp;
+        let mhp = m.max_hp;
+        m.hp = 0;
+        m.is_die = true;
+        m.status = 0;
+        (m.x, m.y, m.mob_id, m.template_id, php, mhp, alive)
+    } else {
+        (0, 0, idx as u8, -1, 0, 0, false)
+    };
+    if was_alive {
+        let ours = st.last_attack_sent_ms > 0
+            && now_ms - st.last_attack_sent_ms <= 800
+            && (st.last_attack_mob_ids.contains(&mob_id)
+                || (st.last_attack_mob_ids.is_empty()
+                    && (st.count_other_players() == 0
+                        || ((mx - st.cx).abs() <= 240 && (my - st.cy).abs() <= 180))));
+        let pet_kill = !ours && st.analytics.is_recent_pet_target(mob_id, now_ms);
+        if ours {
+            st.last_hit_confirm_ms = now_ms;
+        }
+        let tname = world.mob_name(tpl_id);
+        if st.analytics.on_mob_die(mob_id, tpl_id, &tname, prev_hp, max_hp, ours, pet_kill, now_ms) {
+            st.mobs_killed += 1;
+        }
     }
-
-    #[test]
-    fn decodes_live_create_char_legacy_box_and_load_point() {
-        // Real wire capture from dragon6.teamobi.com CreateChar: cmd=-35 (54B)
-        let box_raw = hex_bytes(
-            "0014000c0000000100000000010e0001\
-             ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-        );
-        let mut rd = Reader::new(&box_raw);
-        assert_eq!(rd.read_i8().unwrap(), 0);
-        let items = read_item_array(&mut rd).unwrap();
-        assert_eq!(items.len(), 20);
-        let radar = items[0].as_ref().expect("slot 0 radar");
-        assert_eq!(radar.template_id, 12);
-        assert_eq!(radar.quantity, 1);
-        assert_eq!(radar.options.len(), 1);
-        assert_eq!(radar.options[0].id, 14);
-        assert_eq!(radar.options[0].param, 1);
-        assert_eq!(rd.remaining(), 0);
-
-        // Real wire capture from dragon6.teamobi.com CreateChar: cmd=-42 (57B)
-        let pt_raw = hex_bytes(
-            "00000064000000c80000000c00000078000000c800000078000000c805141401\
-             0000000c0000000a0000000000000004b00064000000000000",
-        );
-        let mut prd = Reader::new(&pt_raw);
-        let mut st = SessionState::default();
-        parse_load_point(&mut prd, &mut st).unwrap();
-        assert_eq!(st.hp_goc, 100);
-        assert_eq!(st.mp_goc, 200);
-        assert_eq!(st.dam_goc, 12);
-        assert_eq!(st.hp_max, 120);
-        assert_eq!(st.hp, 120);
-        assert_eq!(st.mp_max, 200);
-        assert_eq!(st.potential, 1200);
+    if was_alive && rd.remaining() >= 8 {
+        let imid = rd.read_i16()?;
+        let tid = rd.read_i16()?;
+        let ix = rd.read_i16()?;
+        let iy = rd.read_i16()?;
+        if !st.items.iter().any(|i| i.item_map_id == imid) {
+            st.items.push(ItemMapState {
+                item_map_id: imid,
+                template_id: tid,
+                x: if ix != 0 { ix } else { mx },
+                y: if iy != 0 { iy } else { my },
+                player_id: 0,
+            });
+        }
     }
-
-    #[test]
-    fn mob_packet_self_heals_on_attack_and_respawns_on_minus_13() {
-        let mut st = SessionState::default();
-        st.mobs.push(MobState {
-            mob_id: 0,
-            template_id: 39,
-            hp: 0,
-            max_hp: 50_000,
-            x: 500,
-            y: 336,
-            x_first: 500,
-            y_first: 336,
-            status: 0,
-            level_boss: 0,
-            is_boss: false,
-            is_die: true,
-        });
-        // Quái đánh người khác (-10) dù cờ local đang is_die -> tự hồi sống
-        let mut rd10 = Reader::new(&[0u8]);
-        handle_mob_packet(-10, &mut rd10, &mut st, 1000).unwrap();
-        assert!(!st.mobs[0].is_die);
-        assert_eq!(st.mobs[0].status, 5);
-        assert_eq!(st.mobs[0].hp, 50_000);
-
-        // Chết (-12) -> hồi sinh (-13)
-        let mut rd12 = Reader::new(&[0u8]);
-        handle_mob_packet(-12, &mut rd12, &mut st, 1200).unwrap();
-        assert!(st.mobs[0].is_die);
-        let mut live_buf = vec![0u8, 1u8, 0u8];
-        live_buf.extend_from_slice(&60_000i64.to_be_bytes());
-        let mut rd13 = Reader::new(&live_buf);
-        handle_mob_packet(-13, &mut rd13, &mut st, 2000).unwrap();
-        assert!(!st.mobs[0].is_die);
-        assert_eq!(st.mobs[0].hp, 60_000);
-        assert_eq!(st.mobs[0].status, 5);
-    }
+    Ok(())
 }
+
+/// Decode `cmd=-20` (`ITEM_MAP_MYPICK`): mirrors `Controller.cs:3196-3230` (credits gold/gems immediately).
+pub fn handle_my_pick_item(rd: &mut Reader<'_>, st: &mut SessionState, world: &SharedWorld) -> io::Result<()> {
+    let imid = rd.read_i16()?;
+    let picked_tpl = st.items.iter().find(|i| i.item_map_id == imid).map(|i| i.template_id);
+    st.items.retain(|i| i.item_map_id != imid);
+    st.analytics.on_item_picked();
+    if let Some(tid) = picked_tpl {
+        let _text = rd.read_utf().ok();
+        let first = rd.read_i16().ok();
+        let tp = world.item_type(tid);
+        if matches!(tp, 9 | 10 | 34) {
+            let amt = rd.read_i16().ok().or(first).unwrap_or(0) as i64;
+            if amt > 0 {
+                match tp {
+                    9 => st.xu = st.xu.saturating_add(amt),
+                    10 => st.luong = st.luong.saturating_add(amt as i32),
+                    34 => st.luong_khoa = st.luong_khoa.saturating_add(amt as i32),
+                    _ => {}
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "rx_map_tests.rs"]
+mod tests;

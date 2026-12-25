@@ -17,6 +17,10 @@ pub fn handle_not_map(
 ) -> io::Result<()> {
     match rd.read_i8()? {
         4 => {
+            st.can_auto_play = false;
+            st.protect_eff = false;
+            st.is_monkey = false;
+            st.has_mob_me = false;
             let vs_data = rd.read_i8()?;
             let vs_map = rd.read_i8()?;
             let vs_skill = rd.read_i8()?;
@@ -78,6 +82,9 @@ pub fn handle_not_map(
                 st.map_grid = Some(grid);
                 let mut rest_rd = Reader::new(&raw_rest);
                 parse_load_info_map(&mut rest_rd, st, now_ms, replies)?;
+            } else if st.map_id == mid {
+                st.tile_types = world.build_tile_types(st.tile_id, &grid);
+                st.map_grid = Some(grid);
             }
         }
         35 => {

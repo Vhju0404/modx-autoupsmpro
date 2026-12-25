@@ -67,7 +67,7 @@ fn karin_drop_threshold_blocks_pillar_and_tdlt_blinks_instantly() {
     assert!(!is_at_drop_threshold(300, 696, 100, 696, 720, true));
     assert!(is_at_drop_threshold(120, 696, 100, 696, 720, true));
 
-    // TĐLT active -> 1-packet instant blink across whole map
+    // TĐLT active -> 1-packet instant blink across whole map when allow_tdlt_blink=true
     let mut st = SessionState::default();
     st.cx = 80;
     st.cy = 336;
@@ -75,6 +75,14 @@ fn karin_drop_threshold_blocks_pillar_and_tdlt_blinks_instantly() {
     let mut out = Vec::new();
     assert!(fast_nav_move_to(&mut st, 1180, 336, false, 96, 10_000, &mut out));
     assert_eq!((st.cx, st.cy), (1180, 336));
+    assert_eq!(out.len(), 1);
+
+    // Chay mode (allow_tdlt_blink=false) -> NEVER blinks even with active TĐLT buff!
+    st.cx = 80;
+    st.cy = 336;
+    out.clear();
+    assert!(!fast_nav_move_to_ex(&mut st, 1180, 336, false, 96, false, 10_000, &mut out));
+    assert_eq!((st.cx, st.cy), (176, 336));
     assert_eq!(out.len(), 1);
 }
 

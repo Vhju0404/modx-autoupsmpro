@@ -108,7 +108,14 @@ impl BossRadar {
             if max_players > 0 && (z.num_players as usize) >= max_players {
                 continue;
             }
-            if best.map(|(_, c)| z.num_players < c).unwrap_or(true) {
+            // Tránh K0 mặc định (hay có người mới ra vào tranh bãi) nếu có khu K1+ bằng hoặc ít người hơn.
+            let better = match best {
+                None => true,
+                Some((bz, bc)) => {
+                    z.num_players < bc || (z.num_players == bc && bz == 0 && z.zone_id > 0)
+                }
+            };
+            if better {
                 best = Some((z.zone_id, z.num_players));
             }
         }

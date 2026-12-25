@@ -52,8 +52,9 @@ namespace Mod.UpSmPro
         private readonly Dictionary<int, long> lastSkillAttackMonoMs = new Dictionary<int, long>();
         private long lastHitConfirmAtMs;
         private long lastObservedPower;
-        private int lastTargetMobId = -1;
-        private int sameMobMissCount;
+        private int lastTargetMobId = -1, sameMobMissCount;
+        private readonly Dictionary<int, long> mobBlacklist = new Dictionary<int, long>();
+        private UpSmProCombatHelper.AirHoverState airHover;
         private readonly HashSet<int> lastAttackMobIds = new HashSet<int>();
         private long lastLootAtMs;
         private long wrongZoneSinceAtMs;
@@ -102,6 +103,9 @@ namespace Mod.UpSmPro
             pendingZoneSwitch = false;
             enteredTargetFarm = false;
             rivalAttackUntilMs = 0;
+            sameMobMissCount = 0;
+            mobBlacklist.Clear();
+            airHover = default;
             AutoTuner.ResetStats();
             Combo.Reset();
             ShopBag.ResetShopState();
@@ -111,17 +115,15 @@ namespace Mod.UpSmPro
         public void OnMobDamaged(int mobId)
         {
             long now = Environment.TickCount64;
-            if (lastAttackAtMs > 0 && now - lastAttackAtMs <= 650L
+            if (lastAttackAtMs > 0 && now - lastAttackAtMs <= 800L
                 && (lastAttackMobIds.Contains(mobId) || (lastAttackMobIds.Count == 0 && BossRadar.CountOtherPlayersInMap() == 0)))
-            {
                 lastHitConfirmAtMs = now;
-            }
         }
 
         public void OnMobKilled(int mobId)
         {
             long now = Environment.TickCount64;
-            if (lastAttackAtMs > 0 && now - lastAttackAtMs <= 650L
+            if (lastAttackAtMs > 0 && now - lastAttackAtMs <= 800L
                 && (lastAttackMobIds.Contains(mobId) || (lastAttackMobIds.Count == 0 && BossRadar.CountOtherPlayersInMap() == 0)))
             {
                 lastHitConfirmAtMs = now;
@@ -162,6 +164,9 @@ namespace Mod.UpSmPro
             ShopBag.ResetShopState();
             KilisZone.OnMapLoaded(mapId, zoneId, Environment.TickCount64);
             Combo.Reset();
+            sameMobMissCount = 0;
+            mobBlacklist.Clear();
+            airHover = default;
             AutoTuner.OnZoneChange();
             lastMapLoadAtMs = Environment.TickCount64;
             wrongZoneSinceAtMs = 0;
@@ -574,6 +579,7 @@ namespace Mod.UpSmPro
             {
                 AutoTuner.ClearPendingPreserveConfirmed(lastHitConfirmAtMs);
                 sameMobMissCount = 0;
+                UpSmProCombatHelper.StepAirHoverKeep(me, ref airHover, nowMs);
                 string waitTxt = "Đợi quái hồi sinh";
                 if (Config.SwitchZoneWhenEmpty)
                 {
@@ -593,18 +599,19 @@ namespace Mod.UpSmPro
             int pickRx = tdltBlink ? System.Math.Min(50, System.Math.Max(36, rx - 52)) : rx;
             int pickRy = tdltBlink ? System.Math.Min(50, System.Math.Max(36, ry - 24)) : ry;
 
+            List<Mob> combatMobs = UpSmProCombatHelper.FilterNonBlacklisted(mobs, mobBlacklist, nowMs);
             bool ksActive = Config.KsSkipHpPct > 0 && nowMs <= rivalAttackUntilMs && UpSmProCombatHelper.HasOtherRivalUnitInMap(me);
-            List<Mob> attackPool = mobs;
+            List<Mob> attackPool = combatMobs;
             Mob target;
             if (ksActive)
             {
-                List<Mob> ksMobs = UpSmProCombatHelper.FilterKsMobs(mobs, Config.KsSkipHpPct);
+                List<Mob> ksMobs = UpSmProCombatHelper.FilterKsMobs(combatMobs, Config.KsSkipHpPct);
                 if (ksMobs.Count > 0) { attackPool = ksMobs; target = UpSmProCombatHelper.PickBestMobKs(me, ksMobs, pickRx, pickRy); }
-                else { target = UpSmProCombatHelper.PickLowestHpMob(me, mobs); }
+                else { target = UpSmProCombatHelper.PickLowestHpMob(me, combatMobs); }
             }
             else
             {
-                target = UpSmProCombatHelper.PickBestMob(me, mobs, pickRx, pickRy, tdltBlink);
+                target = UpSmProCombatHelper.PickBestMob(me, combatMobs, pickRx, pickRy, tdltBlink);
             }
             if (target == null) return;
 
@@ -619,49 +626,34 @@ namespace Mod.UpSmPro
             int ady = System.Math.Abs(me.cy - anchorY);
             int liveX = target.x > 0 ? target.x : anchorX;
             int liveY = target.y > 0 ? target.y : anchorY;
+            bool isFly = UpSmProCombatHelper.IsFlyMob(target);
+            int effRy = UpSmProCombatHelper.ComputeEffectiveVerticalRange(ry, isFly);
+            int effPickRx = isFly ? System.Math.Min(rx, 32) : pickRx;
+            int effPickRy = isFly ? effRy : pickRy;
             bool forceSnapCenter = tdltBlink && sameMob && sameMobMissCount >= 1
-                && (System.Math.Abs(me.cx - liveX) > 24 || System.Math.Abs(me.cy - liveY) > 24);
-            if (sameMob && sameMobMissCount >= 4)
-            {
-                AutoTuner.ClearPendingPreserveConfirmed(lastHitConfirmAtMs);
-                sameMobMissCount = 0;
-            }
-
-            if (!tdltStandStill)
-            {
-                if (forceSnapCenter || adx > pickRx || ady > pickRy)
-                {
-                    bool isFly = UpSmProCombatHelper.IsFlyMob(target);
-                    int targetX = forceSnapCenter ? liveX : anchorX;
-                    int targetY = forceSnapCenter ? liveY : anchorY;
-                    int standX = (tdltBlink || isFly)
-                        ? targetX
-                        : UpSmProCombatHelper.ComputeClusterStandX(me.cx, anchorX, anchorY, mobs, rx);
-                    int dstY = targetY;
-
-                    bool moved = tdltBlink
-                        ? GameOps.InstantBlinkTo(standX, dstY, snapFloor: !isFly)
-                        : GameOps.TeleportTo(standX, dstY, snapFloor: !isFly, maxHopPx: 108);
-
-                    // Nếu chưa di chuyển được (ActionGate chặn) hoặc vẫn ngoài tầm thật -> đợi tick kế, cấm xả đòn hụt!
-                    if (!moved || System.Math.Abs(me.cx - anchorX) > rx || System.Math.Abs(me.cy - anchorY) > ry)
-                    {
-                        AutoTuner.ClearPendingPreserveConfirmed(lastHitConfirmAtMs);
-                        SetStatus("MoveMob", tdltBlink ? "Blink tàn sát" : "Lướt tới cụm quái");
-                        return;
-                    }
-                }
-            }
-
-            if (skill == null)
-            {
-                if (nowMs - lastAttackAtMs >= 1800L)
-                    SetStatus("Cooldown", "Hồi chiêu");
-                return;
-            }
-
+                && (isFly || System.Math.Abs(me.cx - liveX) > 24 || System.Math.Abs(me.cy - liveY) > 24);
+            if (sameMob && sameMobMissCount >= 3) { mobBlacklist[target.mobId] = nowMs + 10_000L; AutoTuner.ClearPending(); AutoTuner.ResetMissStreak(); sameMobMissCount = 0; lastTargetMobId = -1; return; }
             bool isAuto = string.Equals(Config.AttackPaceMode, "auto", StringComparison.OrdinalIgnoreCase);
             long minGlobalGap = (isAuto || Config.AttackPaceMode == "turbo") ? 180L : 240L;
+            if (!tdltStandStill && (forceSnapCenter || adx > effPickRx || ady > effPickRy))
+            {
+                int targetX = forceSnapCenter ? liveX : anchorX, targetY = forceSnapCenter ? liveY : anchorY;
+                int standX = (isFly && forceSnapCenter) ? UpSmProCombatHelper.ComputeFlyingStandX(me.cx, targetX, TileMap.pxw, true)
+                    : ((tdltBlink || isFly) ? targetX : UpSmProCombatHelper.ComputeClusterStandX(me.cx, anchorX, anchorY, mobs, rx));
+                int floorY = GameOps.FindFloorY(standX, targetY);
+                int dstY = UpSmProCombatHelper.ComputeCombatStandY(targetY, floorY, isFly);
+                bool snapFloor = !isFly && dstY == floorY;
+                bool moved = tdltBlink ? GameOps.InstantBlinkTo(standX, dstY, snapFloor) : GameOps.TeleportTo(standX, dstY, snapFloor, maxHopPx: 108);
+                if (!moved || System.Math.Abs(me.cx - targetX) > rx || System.Math.Abs(me.cy - targetY) > effRy)
+                {
+                    AutoTuner.ClearPendingPreserveConfirmed(lastHitConfirmAtMs);
+                    SetStatus("MoveMob", tdltBlink ? "Blink tàn sát" : "Lướt tới cụm quái");
+                    return;
+                }
+            }
+            UpSmProCombatHelper.StepAirHoverKeep(me, ref airHover, nowMs);
+            if (skill == null) { if (nowMs - lastAttackAtMs >= 1800L) SetStatus("Cooldown", "Hồi chiêu"); return; }
+
             long monoNow = MonoNowMs();
             long effCd = AutoTuner.ComputeCooldownMs(skill.template.id, skill.coolDown, Config.AttackPaceMode);
             long prevSkillMono = lastSkillAttackMonoMs.TryGetValue(skill.skillId, out long prevMono) ? prevMono : -1L;
@@ -669,21 +661,20 @@ namespace Mod.UpSmPro
                 return;
 
             bool soloZone = BossRadar.CountOtherPlayersInMap() == 0;
-            bool inWarmup = nowMs - ModHost.LastMapLoadedAt < 2000L;
-            long prevConfirmed = AutoTuner.ConfirmedHits;
-            long prevMissed = AutoTuner.MissedHits;
-            AutoTuner.OnAttackSent(nowMs, lastHitConfirmAtMs, effCd, isAuto, soloZone, inWarmup);
+            bool inWarmup = nowMs - ModHost.LastMapLoadedAt < 2000L || GameOps.IsRecentResetPoint(nowMs) || (sameMob && sameMobMissCount >= 2);
+            bool prevTargetsDead = UpSmProAutoTuner.AreAllTargetsDead(lastAttackMobIds);
+            long prevConfirmed = AutoTuner.ConfirmedHits, prevMissed = AutoTuner.MissedHits;
+            AutoTuner.OnAttackSent(nowMs, lastHitConfirmAtMs, effCd, isAuto, soloZone, inWarmup, prevTargetsDead);
             if (sameMob && lastAttackAtMs > 0)
             {
-                if (AutoTuner.ConfirmedHits > prevConfirmed)
-                    sameMobMissCount = 0;
-                else if (AutoTuner.MissedHits > prevMissed)
-                    sameMobMissCount++;
+                if (AutoTuner.ConfirmedHits > prevConfirmed) sameMobMissCount = 0;
+                else if (AutoTuner.MissedHits > prevMissed && ++sameMobMissCount >= 3)
+                {
+                    mobBlacklist[target.mobId] = nowMs + 10_000L; AutoTuner.ClearPending(); AutoTuner.ResetMissStreak();
+                    sameMobMissCount = 0; lastTargetMobId = -1; return;
+                }
             }
-            else
-            {
-                sameMobMissCount = 0;
-            }
+            else sameMobMissCount = 0;
             if (UpSmProCombatHelper.FireFastAttack(me, skill, target, attackPool, tdltStandStill, Config.FastAttackNoAnim, gameNowMs, lastAttackMobIds))
             {
                 lastTargetMobId = target.mobId;

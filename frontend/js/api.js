@@ -20,6 +20,7 @@ window.API = {
   startAccounts: (payload) => API.req("/api/accounts/start", "POST", payload),
   stopAccounts: (payload) => API.req("/api/accounts/stop", "POST", payload),
   switchMode: (account_id, headless) => API.req("/api/accounts/switch-mode", "POST", { account_id, headless }),
+  openSoi: (account_id) => API.req("/api/accounts/soi", "POST", { account_id }),
   saveSettings: (cfg) => API.req("/api/settings", "POST", cfg),
   saveServers: (list) => API.req("/api/servers", "POST", list),
   importProxies: (text, default_type) => API.req("/api/proxies/import", "POST", { text, default_type }),

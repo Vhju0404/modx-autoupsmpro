@@ -62,6 +62,11 @@ pub async fn run_daemon(world: Arc<SharedWorld>, graph: Arc<MapGraph>) {
                 };
 
                 let profile = TrainProfile::from_wrapper_value(&v);
+                let privacy_mode = v
+                    .get("privacy_mode")
+                    .and_then(|x| x.as_bool())
+                    .or_else(|| v.get("settings").and_then(|s| s.get("privacy_mode")).and_then(|x| x.as_bool()))
+                    .unwrap_or(false);
                 let cfg = SessionConfig {
                     account_id: acc_id.clone(),
                     cred: AccountCred { username, password },
@@ -69,6 +74,7 @@ pub async fn run_daemon(world: Arc<SharedWorld>, graph: Arc<MapGraph>) {
                     base_proxy,
                     hub_port,
                     farm_max_secs: 0,
+                    privacy_mode,
                 };
                 let (tx_stop, rx_stop) = oneshot::channel();
                 tasks.insert(acc_id.clone(), tx_stop);

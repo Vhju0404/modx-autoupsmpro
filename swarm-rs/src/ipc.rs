@@ -7,7 +7,6 @@ use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::time::sleep;
 
-use crate::bot::combat::is_tdlt_active;
 use crate::bot::fsm::{BotFsm, OutboundEvent};
 use crate::bot::profile::{TrainProfile, ITEM_GOLD_BAR};
 use crate::bot::shop_bag::count_bag_item;
@@ -15,8 +14,8 @@ use crate::bot::stats::TrainStatsWire;
 use crate::state::SessionState;
 use crate::world::shared::SharedWorld;
 
-/// SHA-256 thuần (không cần thêm crate) tính chữ ký phiên `SHA256("modx_upsmpro_v250:" + account_id)[:8]` hex
-/// khớp 100% với Go `store.ComputeSessionSig` và C# `UpSmProBridge.ComputeSessionSig`.
+/// SHA-256 thuần tính chữ ký phiên `SHA256("modx_upsmpro_v250:" + account_id)[:8]` hex
+/// khớp 100% với Go `store.ComputeSessionSig`.
 pub fn compute_session_sig(account_id: &str) -> String {
     let msg = format!("modx_upsmpro_v250:{}", account_id);
     let digest = sha256(msg.as_bytes());
@@ -104,6 +103,12 @@ pub enum HubCommand {
     ResetStats,
     CaptureGoback,
     CaptchaAnswer(String),
+    EcoMode { mode: String, fps: Option<i32> },
+    ToggleBlackScreen,
+    Resize { width: i32, height: i32 },
+    SetPrivacy(bool),
+    OpenRelay,
+    Relog,
     Exit,
 }
 
@@ -165,6 +170,8 @@ struct TelemetryBody<'a> {
     gold: i64,
     gold_bars: i32,
     gems: i32,
+    luong: i32,
+    luong_khoa: i32,
     bag_free: usize,
     bag_max: usize,
     tdlt_active: bool,
@@ -172,7 +179,7 @@ struct TelemetryBody<'a> {
     status_text: &'a str,
     paused: bool,
     black_screen: bool,
-    eco_mode: &'static str,
+    eco_mode: &'a str,
     stats: TrainStatsWire,
     learned_skills: Vec<SkillInfoWire>,
 }
@@ -187,6 +194,128 @@ struct EventBody<'a> {
 struct CaptchaBody<'a> {
     request_id: &'a str,
     image_b64: String,
+}
+
+pub fn build_hello_json(account_id: &str, username: &str) -> Option<String> {
+    let hello = HelloMsg {
+        msg_type: "hello",
+        account_id,
+        username,
+        pid: std::process::id(),
+        sig: compute_session_sig(account_id),
+    };
+    serde_json::to_string(&hello).ok()
+}
+
+pub fn build_event_json(account_id: &str, username: &str, kind: &str, message: &str) -> Option<String> {
+    let env = Envelope {
+        msg_type: "event",
+        account_id,
+        username,
+        payload: EventBody { kind, message },
+    };
+    serde_json::to_string(&env).ok()
+}
+
+pub fn build_captcha_json(
+    account_id: &str,
+    username: &str,
+    request_id: &str,
+    png_bytes: &[u8],
+) -> Option<String> {
+    let env = Envelope {
+        msg_type: "captcha",
+        account_id,
+        username,
+        payload: CaptchaBody {
+            request_id,
+            image_b64: b64_encode(png_bytes),
+        },
+    };
+    serde_json::to_string(&env).ok()
+}
+
+pub fn build_outbound_json(account_id: &str, username: &str, ev: &OutboundEvent) -> Option<String> {
+    match ev {
+        OutboundEvent::Event { kind, message } => build_event_json(account_id, username, kind, message),
+        OutboundEvent::Captcha { request_id, png_bytes } => {
+            build_captcha_json(account_id, username, request_id, png_bytes)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_telemetry_json(
+    account_id: &str,
+    username: &str,
+    st: &SessionState,
+    fsm: &BotFsm,
+    world: &Arc<SharedWorld>,
+    now_ms: i64,
+    black_screen: bool,
+    eco_mode: &str,
+) -> Option<String> {
+    let mut learned = Vec::new();
+    if let Ok(meta) = world.meta.read() {
+        for (idx, sid) in st.skill_ids.iter().enumerate() {
+            if let Some(sk) = meta.skills.get(sid) {
+                learned.push(SkillInfoWire {
+                    id: sk.template_id,
+                    name: sk.name.clone(),
+                    slot: idx + 1,
+                    point: 1,
+                    skill_type: sk.skill_type,
+                    cooldown: sk.cooldown_ms,
+                });
+            }
+        }
+    }
+    let body = TelemetryBody {
+        char_id: st.char_id,
+        char_name: &st.char_name,
+        gender: st.gender,
+        map_id: if st.in_world() { st.map_id as i32 } else { -1 },
+        map_name: &st.map_name,
+        zone_id: if st.in_world() { st.zone_id } else { -1 },
+        cx: st.cx,
+        cy: st.cy,
+        hp: st.hp,
+        hp_full: st.hp_max,
+        mp: st.mp,
+        mp_full: st.mp_max,
+        stamina: st.stamina,
+        max_stamina: st.max_stamina,
+        power: st.power,
+        potential: st.potential,
+        gold: st.xu,
+        gold_bars: count_bag_item(st, ITEM_GOLD_BAR),
+        gems: st.luong + st.luong_khoa,
+        luong: st.luong,
+        luong_khoa: st.luong_khoa,
+        bag_free: st.free_bag_slots(),
+        bag_max: st.bag.len(),
+        tdlt_active: fsm.is_using_tdlt(st, now_ms),
+        fsm_state: &fsm.fsm_state,
+        status_text: &fsm.status_text,
+        paused: fsm.paused,
+        black_screen,
+        eco_mode,
+        stats: fsm.stats.snapshot_detailed(
+            now_ms,
+            fsm.profile.target_power,
+            fsm.profile.target_gold,
+            Some(&st.analytics),
+            &fsm.profile.attack_pace_mode,
+        ),
+        learned_skills: learned,
+    };
+    let env = Envelope {
+        msg_type: "telemetry",
+        account_id,
+        username,
+        payload: body,
+    };
+    serde_json::to_string(&env).ok()
 }
 
 pub struct HubBridge {
@@ -213,14 +342,7 @@ impl HubBridge {
                 let _ = stream.set_nodelay(true);
                 let (r_half, mut w_half) = stream.into_split();
 
-                let hello = HelloMsg {
-                    msg_type: "hello",
-                    account_id: &aid,
-                    username: &usr,
-                    pid: std::process::id(),
-                    sig: compute_session_sig(&aid),
-                };
-                if let Ok(mut line) = serde_json::to_string(&hello) {
+                if let Some(mut line) = build_hello_json(&aid, &usr) {
                     line.push('\n');
                     if w_half.write_all(line.as_bytes()).await.is_err() {
                         sleep(Duration::from_secs(2)).await;
@@ -259,86 +381,37 @@ impl HubBridge {
         self.rx_in.try_recv().ok()
     }
 
-    fn emit<T: Serialize>(&self, msg_type: &'static str, payload: T) {
-        let env = Envelope {
-            msg_type,
-            account_id: &self.account_id,
-            username: &self.username,
-            payload,
-        };
-        if let Ok(s) = serde_json::to_string(&env) {
+    pub fn send_telemetry(&self, st: &SessionState, fsm: &BotFsm, world: &Arc<SharedWorld>, now_ms: i64) {
+        if let Some(s) = build_telemetry_json(
+            &self.account_id,
+            &self.username,
+            st,
+            fsm,
+            world,
+            now_ms,
+            true,
+            "headless",
+        ) {
             let _ = self.tx_out.send(s);
         }
     }
 
-    pub fn send_telemetry(&self, st: &SessionState, fsm: &BotFsm, world: &Arc<SharedWorld>, now_ms: i64) {
-        let mut learned = Vec::new();
-        if let Ok(meta) = world.meta.read() {
-            for (idx, sid) in st.skill_ids.iter().enumerate() {
-                if let Some(sk) = meta.skills.get(sid) {
-                    learned.push(SkillInfoWire {
-                        id: sk.template_id,
-                        name: sk.name.clone(),
-                        slot: idx + 1,
-                        point: 1,
-                        skill_type: sk.skill_type,
-                        cooldown: sk.cooldown_ms,
-                    });
-                }
-            }
-        }
-        let body = TelemetryBody {
-            char_id: st.char_id,
-            char_name: &st.char_name,
-            gender: st.gender,
-            map_id: if st.in_world() { st.map_id as i32 } else { -1 },
-            map_name: &st.map_name,
-            zone_id: if st.in_world() { st.zone_id } else { -1 },
-            cx: st.cx,
-            cy: st.cy,
-            hp: st.hp,
-            hp_full: st.hp_max,
-            mp: st.mp,
-            mp_full: st.mp_max,
-            stamina: st.stamina,
-            max_stamina: st.max_stamina,
-            power: st.power,
-            potential: st.potential,
-            gold: st.xu,
-            gold_bars: count_bag_item(st, ITEM_GOLD_BAR),
-            gems: st.luong + st.luong_khoa,
-            bag_free: st.free_bag_slots(),
-            bag_max: st.bag.len(),
-            tdlt_active: is_tdlt_active(st, now_ms),
-            fsm_state: &fsm.fsm_state,
-            status_text: &fsm.status_text,
-            paused: fsm.paused,
-            black_screen: true,
-            eco_mode: "headless",
-            stats: fsm.stats.snapshot(now_ms, fsm.profile.target_power, fsm.profile.target_gold),
-            learned_skills: learned,
-        };
-        self.emit("telemetry", body);
-    }
-
     pub fn flush_outbound(&self, fsm: &mut BotFsm) {
         for ev in fsm.outbound.drain(..) {
-            match ev {
-                OutboundEvent::Event { kind, message } => {
-                    self.emit("event", EventBody { kind: &kind, message: &message });
-                }
-                OutboundEvent::Captcha { request_id, png_bytes } => {
-                    self.emit("captcha", CaptchaBody {
-                        request_id: &request_id,
-                        image_b64: b64_encode(&png_bytes),
-                    });
-                }
+            if let Some(s) = build_outbound_json(&self.account_id, &self.username, &ev) {
+                let _ = self.tx_out.send(s);
             }
+        }
+    }
+
+    pub fn send_event(&self, kind: &str, message: &str) {
+        if let Some(s) = build_event_json(&self.account_id, &self.username, kind, message) {
+            let _ = self.tx_out.send(s);
         }
     }
 }
 
-fn parse_server_cmd(line: &str) -> Option<HubCommand> {
+pub fn parse_server_cmd(line: &str) -> Option<HubCommand> {
     let raw: RawServerCmd = serde_json::from_str(line).ok()?;
     match raw.cmd.as_str() {
         "config_sync" => Some(HubCommand::ConfigSync(TrainProfile::from_wrapper_value(&raw.data))),
@@ -369,6 +442,23 @@ fn parse_server_cmd(line: &str) -> Option<HubCommand> {
                     let z = raw.data.get("zone_id").and_then(|v| v.as_i64()).filter(|&x| x >= 0).map(|x| x as i8);
                     Some(HubCommand::SwitchZone { zone_id: z, avoid_zones: Vec::new() })
                 }
+                "eco_mode" => {
+                    let mode = raw.data.get("mode").and_then(|v| v.as_str()).unwrap_or("maponly").trim().to_ascii_lowercase();
+                    let fps = raw.data.get("fps").and_then(|v| v.as_i64()).filter(|&f| (8..=60).contains(&f)).map(|f| f as i32);
+                    Some(HubCommand::EcoMode { mode, fps })
+                }
+                "toggle_black_screen" => Some(HubCommand::ToggleBlackScreen),
+                "resize" => {
+                    let w = raw.data.get("width").and_then(|v| v.as_i64()).unwrap_or(380).clamp(160, 2560) as i32;
+                    let h = raw.data.get("height").and_then(|v| v.as_i64()).unwrap_or(240).clamp(120, 1440) as i32;
+                    Some(HubCommand::Resize { width: w, height: h })
+                }
+                "set_privacy" => {
+                    let on = raw.data.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+                    Some(HubCommand::SetPrivacy(on))
+                }
+                "open_relay" => Some(HubCommand::OpenRelay),
+                "relog" => Some(HubCommand::Relog),
                 _ => None,
             }
         }
@@ -406,5 +496,14 @@ mod tests {
         assert_eq!(sig.len(), 16);
         assert_eq!(sig, compute_session_sig("acc_demo"));
         assert_ne!(sig, compute_session_sig("acc_other"));
+    }
+
+    #[test]
+    fn parses_all_hot_cmds_for_client_and_swarm() {
+        assert!(matches!(parse_server_cmd(r#"{"cmd":"hot_cmd","data":{"action":"toggle_black_screen"}}"#), Some(HubCommand::ToggleBlackScreen)));
+        assert!(matches!(parse_server_cmd(r#"{"cmd":"hot_cmd","data":{"action":"resize","width":520,"height":340}}"#), Some(HubCommand::Resize { width: 520, height: 340 })));
+        assert!(matches!(parse_server_cmd(r#"{"cmd":"hot_cmd","data":{"action":"set_privacy","enabled":true}}"#), Some(HubCommand::SetPrivacy(true))));
+        assert!(matches!(parse_server_cmd(r#"{"cmd":"hot_cmd","data":{"action":"eco_mode","mode":"full","fps":30}}"#), Some(HubCommand::EcoMode { fps: Some(30), .. })));
+        assert!(matches!(parse_server_cmd(r#"{"cmd":"hot_cmd","data":{"action":"relog"}}"#), Some(HubCommand::Relog)));
     }
 }

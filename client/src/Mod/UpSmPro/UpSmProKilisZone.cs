@@ -162,7 +162,11 @@ namespace Mod.UpSmPro
             }
 
             if (zeros.Count > 0)
-                return zeros[(int)((uint)rngSeed % (uint)zeros.Count)];
+            {
+                var nonZero = zeros.FindAll(z => z > 0);
+                var pool = nonZero.Count > 0 ? nonZero : zeros;
+                return pool[(int)((uint)rngSeed % (uint)pool.Count)];
+            }
 
             int targetPl = minPreferred < int.MaxValue ? minPreferred : minUnderCap;
             if (targetPl == int.MaxValue) return -1;
@@ -179,7 +183,10 @@ namespace Mod.UpSmPro
                 if (pl >= cap || pl != targetPl) continue;
                 least.Add(z);
             }
-            return least.Count > 0 ? least[(int)((uint)rngSeed % (uint)least.Count)] : -1;
+            if (least.Count == 0) return -1;
+            var leastNonZero = least.FindAll(z => z > 0);
+            var leastPool = leastNonZero.Count > 0 ? leastNonZero : least;
+            return leastPool[(int)((uint)rngSeed % (uint)leastPool.Count)];
         }
 
         public void ResetSession()

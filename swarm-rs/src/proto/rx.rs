@@ -3,8 +3,11 @@ use std::sync::Arc;
 
 use crate::proto::codec::{Packet, Reader};
 use crate::proto::rx_map::{
-    handle_map_info, handle_mob_packet, parse_load_point, parse_other_char, read_item_array, recount_potions,
+    handle_map_info, handle_mob_change_drop, handle_mob_packet, handle_my_pick_item,
+    handle_other_attack_packet, parse_load_point, parse_other_char, read_item_array,
+    recount_potions,
 };
+use crate::proto::rx_shop::{handle_pet_info, handle_shop_open, handle_trade_packet};
 use crate::proto::rx_static::{parse_item_new, parse_tile_set};
 use crate::proto::rx_world::{handle_not_map, handle_sub_command, maybe_send_client_ok};
 use crate::proto::tx;
@@ -62,7 +65,14 @@ fn dispatch_inner(
                 maybe_send_client_ok(st, replies);
             }
         }
-        -82 => parse_tile_set(&mut rd, world)?,
+        -82 => {
+            parse_tile_set(&mut rd, world)?;
+            if let Some(grid) = st.map_grid.as_ref() {
+                if st.tile_types.is_empty() || st.tile_types.iter().all(|&t| t == 0) {
+                    st.tile_types = world.build_tile_types(st.tile_id, grid);
+                }
+            }
+        }
         0 => {
             let n = rd.read_u8()? as usize;
             st.choose_chars.clear();
@@ -165,84 +175,54 @@ fn dispatch_inner(
                 let _secs = rd.read_i32()?;
             }
         }
-        -44 => {
-            st.shop_open = true;
-            st.menu = None;
-            st.shop_items.clear();
-            let shop_type = rd.read_i8()?;
-            let n_tabs = rd.read_u8()? as usize;
-            for tab in 0..n_tabs {
-                let _tab_name = rd.read_utf()?;
-                if shop_type == 2 {
-                    let _max_page = rd.read_u8()?;
+        -44 => handle_shop_open(&mut rd, st)?,
+        -116 => {
+            st.can_auto_play = rd.read_i8()? == 1;
+        }
+        -124 => {
+            let b7 = rd.read_i8()?;
+            let b8 = rd.read_i8()?;
+            if b8 == 0 {
+                if b7 == 2 {
+                    let cid = rd.read_i32()?;
+                    if cid == st.char_id {
+                        st.protect_eff = false;
+                    }
                 }
-                let n_items = rd.read_u8()? as usize;
-                for _ in 0..n_items {
-                    let tid = rd.read_i16()?;
-                    if tid == -1 {
-                        continue;
+                if rd.remaining() >= 5 {
+                    let eff_id = rd.read_u8()?;
+                    let cid = rd.read_i32()?;
+                    if eff_id == 33 && cid == st.char_id {
+                        st.protect_eff = b7 == 1;
                     }
-                    let mut entry = ShopItemEntry {
-                        tab: tab as u8,
-                        template_id: tid,
-                        buy_coin: 0,
-                        buy_gold: 0,
-                        is_buy_spec: false,
-                        icon_spec: 0,
-                        buy_spec: 0,
-                        options: Vec::new(),
-                    };
-                    match shop_type {
-                        8 => {
-                            entry.buy_coin = rd.read_i32()?;
-                            entry.buy_gold = rd.read_i32()?;
-                            let _qty = rd.read_i32()?;
-                        }
-                        4 => {
-                            let _reason = rd.read_utf()?;
-                        }
-                        0 => {
-                            entry.buy_coin = rd.read_i32()?;
-                            entry.buy_gold = rd.read_i32()?;
-                        }
-                        1 => {
-                            let _pow = rd.read_i64()?;
-                        }
-                        2 => {
-                            let _item_id = rd.read_i16()?;
-                            entry.buy_coin = rd.read_i32()?;
-                            entry.buy_gold = rd.read_i32()?;
-                            let _buy_type = rd.read_i8()?;
-                            let _qty = rd.read_i32()?;
-                            let _is_me = rd.read_i8()?;
-                        }
-                        3 => {
-                            entry.is_buy_spec = true;
-                            entry.icon_spec = rd.read_i16()?;
-                            entry.buy_spec = rd.read_i32()?;
-                        }
-                        _ => {}
-                    }
-                    let n_opt = rd.read_u8()? as usize;
-                    for _ in 0..n_opt {
-                        let oid = rd.read_i16()?;
-                        let param = rd.read_i32()?;
-                        if oid != -1 {
-                            entry.options.push(ItemOption { id: oid, param });
-                        }
-                    }
-                    let _new_item = rd.read_i8()?;
-                    let has_part = rd.read_i8()?;
-                    if has_part == 1 {
-                        let _ = rd.read_i16()?;
-                        let _ = rd.read_i16()?;
-                        let _ = rd.read_i16()?;
-                        let _ = rd.read_i16()?;
-                    }
-                    if shop_type == 2 {
-                        let _ = rd.read_utf();
-                    }
-                    st.shop_items.push(entry);
+                }
+            }
+        }
+        -90 => {
+            let b47 = rd.read_i8()?;
+            let cid = rd.read_i32()?;
+            if cid == st.char_id {
+                if b47 != -1 {
+                    let _head = rd.read_i16()?;
+                    let _body = rd.read_i16()?;
+                    let _leg = rd.read_i16()?;
+                    st.is_monkey = rd.read_i8()? != 0;
+                } else {
+                    st.is_monkey = false;
+                }
+            }
+        }
+        -95 => {
+            let b16 = rd.read_i8()?;
+            if b16 == 0 {
+                let cid = rd.read_i32()?;
+                if cid == st.char_id {
+                    st.has_mob_me = true;
+                }
+            } else if b16 == 6 || b16 == 7 {
+                let cid = rd.read_i32()?;
+                if cid == st.char_id {
+                    st.has_mob_me = false;
                 }
             }
         }
@@ -364,8 +344,7 @@ fn dispatch_inner(
             st.cy = ry;
             st.cx_send = rx;
             st.cy_send = ry;
-            st.reset_point_count += 1;
-            st.last_reset_point_ms = now_ms;
+            st.record_reset_point(now_ms);
         }
         38 => {
             let npc_id = rd.read_i16()?;
@@ -445,61 +424,26 @@ fn dispatch_inner(
             }
             st.capsule_maps = Some(entries);
         }
-        -86 => {
-            let action = rd.read_i8()?;
-            match action {
-                0 => {
-                    let pid = rd.read_i32()?;
-                    st.trade.pending_invite = Some(pid);
-                }
-                1 => {
-                    let pid = rd.read_i32()?;
-                    st.trade.open = true;
-                    st.trade.partner_id = pid;
-                    st.trade.friend_locked = false;
-                    st.trade.friend_money = 0;
-                    st.trade.friend_items.clear();
-                    st.trade.closed_event = false;
-                }
-                2 => {
-                    let _idx = rd.read_i8()?;
-                }
-                5 => {}
-                6 => {
-                    st.trade.friend_money = rd.read_i32()?;
-                    st.trade.friend_items.clear();
-                    let cnt = rd.read_i8()?.max(0) as usize;
-                    for _ in 0..cnt {
-                        let tid = rd.read_i16()?;
-                        let qty = rd.read_i32()?;
-                        let n_opt = rd.read_u8()? as usize;
-                        for _ in 0..n_opt {
-                            let _oid = rd.read_i16()?;
-                            let _param = rd.read_i32()?;
-                        }
-                        st.trade.friend_items.push((tid, qty));
-                    }
-                    st.trade.friend_locked = true;
-                }
-                7 => {
-                    st.trade.open = false;
-                    st.trade.closed_event = true;
-                }
-                _ => {}
-            }
-        }
+        -86 => handle_trade_packet(&mut rd, st)?,
         -85 => {
             let sub = rd.read_i8()?;
             if sub == 0 {
                 let len = rd.read_u16()? as usize;
                 let png = rd.read_bytes(len)?.to_vec();
-                let challenge = rd.read_utf().unwrap_or_default();
-                st.captcha = Some(CaptchaState { png_bytes: png, challenge });
-            } else if sub == 2 {
-                st.captcha = None;
-            }
+                st.captcha = Some(CaptchaState { png_bytes: png, challenge: rd.read_utf().unwrap_or_default() });
+                st.captcha_seq = st.captcha_seq.wrapping_add(1);
+                st.captcha_exploded_event = false; st.captcha_attack_event = false;
+            } else if sub == 1 && st.captcha.is_some() { st.captcha_attack_event = true; }
+            else if sub == 2 { if st.captcha.is_some() { st.captcha_exploded_event = true; } st.captcha = None; }
         }
         -111 => replies.push(tx::image_source_ack()),
+        122 => {
+            let secs = rd.read_i16().unwrap_or(0);
+            if secs > 0 {
+                st.login_retry_after_ms = now_ms + (secs as i64) * 1000 + 1200;
+                st.last_dialog = Some(format!("Xin chờ {}s", secs));
+            }
+        }
         -110 => {
             if rd.read_i8()? == 1 {
                 let _id = rd.read_i32()?;
@@ -566,14 +510,15 @@ fn dispatch_inner(
                 st.last_exp_ms = now_ms;
                 st.last_power_seen = st.power;
                 // Chỉ dùng EXP làm ACK cho skill diện rộng không ghi mob_id; skill chỉ mục tiêu xác nhận thẳng qua -9/-12/45 (tránh MobMe làm nhiễu)
-                if st.last_attack_mob_ids.is_empty() && st.last_attack_sent_ms > 0 && now_ms - st.last_attack_sent_ms <= 650 {
+                if st.last_attack_mob_ids.is_empty() && st.last_attack_sent_ms > 0 && now_ms - st.last_attack_sent_ms <= 800 {
                     st.last_hit_confirm_ms = now_ms;
                 }
             }
         }
         -9 | 45 | -12 | -75 | -13 | -11 | -10 => {
-            handle_mob_packet(pkt.cmd, &mut rd, st, now_ms)?;
+            handle_mob_packet(pkt.cmd, &mut rd, st, world, now_ms)?;
         }
+        74 => handle_mob_change_drop(&mut rd, st, world, now_ms)?,
         68 => {
             let imid = rd.read_i16()?;
             let tid = rd.read_i16()?;
@@ -593,7 +538,8 @@ fn dispatch_inner(
                 });
             }
         }
-        -20 | -21 => {
+        -20 => handle_my_pick_item(&mut rd, st, world)?,
+        -21 => {
             let imid = rd.read_i16()?;
             st.items.retain(|i| i.item_map_id != imid);
         }
@@ -615,12 +561,7 @@ fn dispatch_inner(
                 st.rival_attack_until_ms = 0;
             }
         }
-        54 | -4 => {
-            let cid = rd.read_i32()?;
-            if st.is_rival_attacker(cid) {
-                st.rival_attack_until_ms = now_ms + crate::bot::combat::RIVAL_ATTACK_WINDOW_MS;
-            }
-        }
+        54 | -4 => handle_other_attack_packet(pkt.cmd, &mut rd, st, now_ms)?,
         -45 => {
             let sub = rd.read_i8()?;
             let cid = rd.read_i32()?;
@@ -662,47 +603,7 @@ fn dispatch_inner(
             st.luong = rd.read_i32()?;
             st.luong_khoa = rd.read_i32()?;
         }
-        -107 => {
-            let sub = rd.read_i8()?;
-            if sub == 0 {
-                st.pet.have_pet = false;
-            } else if sub == 1 {
-                st.pet.have_pet = true;
-            } else if sub == 2 {
-                st.pet.have_pet = true;
-                st.pet.loaded = true;
-                let _head = rd.read_i16()?;
-                let n_body = rd.read_u8()? as usize;
-                for _ in 0..n_body {
-                    let tid = rd.read_i16()?;
-                    if tid == -1 {
-                        continue;
-                    }
-                    let _qty = rd.read_i32()?;
-                    let _info = rd.read_utf()?;
-                    let _content = rd.read_utf()?;
-                    let n_opt = rd.read_u8()? as usize;
-                    for _ in 0..n_opt {
-                        let _oid = rd.read_u8()?;
-                        let _param = rd.read_i16()?;
-                    }
-                }
-                st.pet.hp = rd.read_i64()?;
-                st.pet.hp_max = rd.read_i64()?;
-                st.pet.mp = rd.read_i64()?;
-                st.pet.mp_max = rd.read_i64()?;
-                st.pet.dam = rd.read_i64()?;
-                st.pet.name = rd.read_utf()?;
-                let _str_lvl = rd.read_utf()?;
-                st.pet.power = rd.read_i64()?;
-                st.pet.tiem_nang = rd.read_i64()?;
-                st.pet.status = rd.read_i8()?;
-                st.pet.stamina = rd.read_i16()?;
-                st.pet.max_stamina = rd.read_i16()?;
-                st.pet.crit = rd.read_i8()? as i32;
-                st.pet.def = rd.read_i64()? as i32;
-            }
-        }
+        -107 => handle_pet_info(&mut rd, st)?,
         -51 => {
             let msg_type = rd.read_i8()?;
             let id = rd.read_i32()?;

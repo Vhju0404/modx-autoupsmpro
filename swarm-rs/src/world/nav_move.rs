@@ -4,8 +4,6 @@ use crate::state::{SessionState, Waypoint};
 use crate::world::pathfind;
 use crate::world::shared::{compute_bounded_step_y, is_air_map};
 
-const ICON_TDLT_BUFF: i16 = 4387;
-
 pub fn is_at_drop_threshold(cx: i16, cy: i16, tx: i16, ty: i16, map_h: i16, is_air: bool) -> bool {
     (is_air && map_h > 48 && cy >= map_h - 48 && (cx - tx).abs() <= 96) || (cx == tx && cy == ty)
 }
@@ -19,7 +17,21 @@ pub fn fast_nav_move_to(
     now_ms: i64,
     out: &mut Vec<Packet>,
 ) -> bool {
-    let tdlt_ok = st.has_item_time(ICON_TDLT_BUFF, now_ms)
+    fast_nav_move_to_ex(st, dst_x, dst_y, snap_floor, max_hop_px, true, now_ms, out)
+}
+
+pub fn fast_nav_move_to_ex(
+    st: &mut SessionState,
+    dst_x: i16,
+    dst_y: i16,
+    snap_floor: bool,
+    max_hop_px: i16,
+    allow_tdlt_blink: bool,
+    now_ms: i64,
+    out: &mut Vec<Packet>,
+) -> bool {
+    let tdlt_ok = allow_tdlt_blink
+        && st.is_tdlt_active(now_ms)
         && st.reset_point_count < 2
         && (st.last_reset_point_ms == 0 || now_ms - st.last_reset_point_ms >= 8_000);
     if !tdlt_ok {

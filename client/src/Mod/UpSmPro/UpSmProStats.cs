@@ -105,6 +105,7 @@ namespace Mod.UpSmPro
             double goldPerHour = effGainedGold / hours;
             double hitsPerMin = TotalHits / minutes;
             double mobsPerMin = MobsKilled / minutes;
+            double mobsPerHour = MobsKilled / hours;
 
             long etaPow = 0;
             if (targetPower > LastPower && powPerHour > 1.0)
@@ -134,12 +135,14 @@ namespace Mod.UpSmPro
                 HitsPerMin = hitsPerMin,
                 MobsKilled = MobsKilled,
                 MobsPerMin = mobsPerMin,
+                MobsPerHour = mobsPerHour,
                 HitAccuracyPct = HitAccuracyPct,
                 EffectiveCdMs = EffectiveCdMs,
                 Deaths = Deaths,
                 LootSkh = LootSkh,
                 LootStar = LootStar,
                 LootGems = LootGems,
+                ItemsPicked = LootSkh + LootStar + LootGems,
                 EtaPowerSec = etaPow,
                 EtaGoldSec = etaGold
             };
@@ -177,14 +180,25 @@ namespace Mod.UpSmPro
             w.WriteNumber("hits_per_min", System.Math.Round(s.HitsPerMin, 1));
             w.WriteNumber("mobs_killed", s.MobsKilled);
             w.WriteNumber("mobs_per_min", System.Math.Round(s.MobsPerMin, 1));
+            w.WriteNumber("mobs_per_hour", System.Math.Round(s.MobsPerHour, 1));
             w.WriteNumber("hit_accuracy_pct", System.Math.Round(s.HitAccuracyPct, 1));
             w.WriteNumber("effective_cd_ms", s.EffectiveCdMs);
             w.WriteNumber("deaths", s.Deaths);
             w.WriteNumber("loot_skh", s.LootSkh);
             w.WriteNumber("loot_star", s.LootStar);
             w.WriteNumber("loot_gems", s.LootGems);
+            w.WriteNumber("items_picked", s.ItemsPicked);
             w.WriteNumber("eta_power_sec", s.EtaPowerSec);
             w.WriteNumber("eta_gold_sec", s.EtaGoldSec);
+            w.WriteNumber("shots_sent", s.TotalHits);
+            w.WriteNumber("shots_per_min", System.Math.Round(s.HitsPerMin, 1));
+            w.WriteNumber("mob_touches", s.MobsKilled);
+            w.WriteNumber("touches_per_min", System.Math.Round(s.MobsPerMin, 1));
+            w.WriteNumber("mob_lasthits", s.MobsKilled);
+            w.WriteNumber("lasthits_per_min", System.Math.Round(s.MobsPerMin, 1));
+            w.WriteNumber("recent_5m_mobs_per_min", System.Math.Round(s.MobsPerMin, 1));
+            w.WriteNumber("recent_5m_shots_per_min", System.Math.Round(s.HitsPerMin, 1));
+            w.WriteNumber("recent_5m_ack_pct", System.Math.Round(s.HitAccuracyPct, 1));
             w.WriteEndObject();
         }
 
@@ -217,12 +231,14 @@ namespace Mod.UpSmPro
         public double HitsPerMin;
         public long MobsKilled;
         public double MobsPerMin;
+        public double MobsPerHour;
         public double HitAccuracyPct;
         public long EffectiveCdMs;
         public int Deaths;
         public int LootSkh;
         public int LootStar;
         public int LootGems;
+        public long ItemsPicked;
         public long EtaPowerSec;
         public long EtaGoldSec;
     }

@@ -3,9 +3,8 @@ use std::sync::Arc;
 
 use crate::bot::boss_radar::BossRadar;
 use crate::bot::combat::{
-    compute_cluster_stand_x, effective_skill_range, fire_fast_attack, has_any_mob_in_range,
-    is_fly_mob, is_mob_allowed, is_tdlt_active, pick_attack_skill, pick_range_reference_skill,
-    select_combat_target, step_move_bounded, step_tdlt_blink, try_pick_item,
+    effective_skill_range, has_any_mob_in_range, is_mob_allowed, is_tdlt_active,
+    pick_range_reference_skill, step_move_bounded, try_pick_item,
 };
 use crate::bot::combo::ComboRunner;
 use crate::bot::goback::GobackState;
@@ -47,6 +46,7 @@ pub struct BotFsm {
     was_dead: bool,
     last_alive_map: Option<u16>,
     last_alive_zone: i8,
+    last_revive_ms: i64,
     last_bean_ms: i64,
     last_zone_req_ms: i64,
     last_zone_switch_ms: i64,
@@ -61,16 +61,22 @@ pub struct BotFsm {
     last_move_ms: i64,
     last_target_mob_id: Option<u8>,
     same_mob_miss_count: u8,
+    mob_blacklist: std::collections::HashMap<u8, i64>,
+    air_hover: combat_step::AirHoverState,
+    last_observed_power: i64,
     wait_mob_since_ms: i64,
     wrong_zone_since_ms: i64,
     entered_target_farm: bool,
     session_start_ms: i64,
 
-    // Captcha retry & char-paced sender
+    // Captcha retry & char-paced sender + verified feedback tracking
     captcha_last_sent_ms: i64,
     captcha_retries: u8,
     captcha_chars: VecDeque<char>,
     captcha_next_char_ms: i64,
+    captcha_seen_seq: u32,
+    captcha_answer_inflight: bool,
+    captcha_answer_done_ms: i64,
 
     pub outbound: Vec<OutboundEvent>,
 }
@@ -95,6 +101,7 @@ impl BotFsm {
             was_dead: false,
             last_alive_map: None,
             last_alive_zone: -1,
+            last_revive_ms: 0,
             last_bean_ms: 0,
             last_zone_req_ms: 0,
             last_zone_switch_ms: 0,
@@ -109,6 +116,9 @@ impl BotFsm {
             last_move_ms: 0,
             last_target_mob_id: None,
             same_mob_miss_count: 0,
+            mob_blacklist: std::collections::HashMap::new(),
+            air_hover: combat_step::AirHoverState::default(),
+            last_observed_power: 0,
             wait_mob_since_ms: 0,
             wrong_zone_since_ms: 0,
             entered_target_farm: false,
@@ -117,8 +127,41 @@ impl BotFsm {
             captcha_retries: 0,
             captcha_chars: VecDeque::new(),
             captcha_next_char_ms: 0,
+            captcha_seen_seq: 0,
+            captcha_answer_inflight: false,
+            captcha_answer_done_ms: 0,
             outbound: Vec::new(),
         }
+    }
+
+    pub fn current_target_mob_id(&self) -> i16 {
+        self.last_target_mob_id.map(|id| id as i16).unwrap_or(-1)
+    }
+
+    pub fn is_using_tdlt(&self, st: &SessionState, now_ms: i64) -> bool {
+        self.profile.train_mode == "tdlt" && is_tdlt_active(st, now_ms)
+    }
+
+    pub fn has_pending_silent_zone_scan(&self) -> bool {
+        self.pending_zone_switch || self.kilis_zone.has_pending_empty_scan()
+    }
+
+    pub fn is_active_shop_or_nav(&self) -> bool {
+        self.nav.is_busy()
+            || self.active_shop_task != BagShopTask::None
+            || self.goback.need_home_recover
+    }
+
+    pub fn wants_bot_physics(&self) -> bool {
+        self.is_active_shop_or_nav()
+            || matches!(
+                self.fsm_state.as_str(),
+                "TrainCombat" | "MoveMob" | "GobackCoord" | "GobackHome" | "NavigateFarm" | "ShopBag" | "KilisAmulet"
+            )
+    }
+
+    pub fn has_pending_captcha_chars(&self) -> bool {
+        !self.captcha_chars.is_empty()
     }
 
     pub fn apply_profile(&mut self, profile: TrainProfile) {
@@ -142,6 +185,7 @@ impl BotFsm {
     pub fn reset_stats(&mut self, st: &mut SessionState, now_ms: i64) {
         st.total_hits = 0;
         st.mobs_killed = 0;
+        st.analytics.reset();
         self.pacer.reset_stats();
         let bars = count_bag_item(st, ITEM_GOLD_BAR);
         self.stats.reset(now_ms, st.power, st.potential, st.xu, bars);
@@ -166,6 +210,8 @@ impl BotFsm {
             }
         }
         self.captcha_next_char_ms = 0;
+        self.captcha_answer_inflight = !self.captcha_chars.is_empty();
+        self.captcha_answer_done_ms = 0;
     }
 
     pub fn handle_boss_alert(
@@ -211,6 +257,18 @@ impl BotFsm {
         }
         if !st.in_world() || st.is_die {
             return;
+        }
+        // Chặn lệnh tự động đổi khu (zone_id == None) khi đang chạy Xmap / đi Shop / về nhà Goback
+        // hoặc chưa đứng đúng map farm mục tiêu (chống đá acc tại Đảo Kamê M5 hay map trung chuyển).
+        if zone_id.is_none() {
+            let target_map = self.goback.resolve_target_map(&self.profile);
+            if self.nav.is_busy()
+                || self.active_shop_task != BagShopTask::None
+                || self.goback.need_home_recover
+                || st.map_id != target_map
+            {
+                return;
+            }
         }
         if let Some(z) = zone_id {
             if z >= 0 && z != st.zone_id {
@@ -265,6 +323,9 @@ impl BotFsm {
         self.pending_zone_switch = false;
         self.wait_mob_since_ms = 0;
         self.wrong_zone_since_ms = 0;
+        self.same_mob_miss_count = 0;
+        self.mob_blacklist.clear();
+        self.air_hover = combat_step::AirHoverState::default();
         if !matches!(map_id, 21 | 22 | 23) {
             self.last_alive_map = Some(map_id);
             self.last_alive_zone = zone_id;
@@ -314,6 +375,16 @@ impl BotFsm {
         }
 
         let bars = count_bag_item(st, ITEM_GOLD_BAR);
+        // C# UpSmProEngine.cs:287 parity: xác nhận đòn trúng qua tăng SM cho skill không khóa mob (skill_type=4, 10/11).
+        if self.last_observed_power > 0
+            && st.power > self.last_observed_power
+            && st.last_attack_mob_ids.is_empty()
+            && self.last_attack_ms > 0
+            && now_ms - self.last_attack_ms <= 650
+        {
+            st.last_hit_confirm_ms = now_ms;
+        }
+        self.last_observed_power = st.power;
         self.stats.ensure_baseline(now_ms, st.power, st.potential, st.xu, bars);
         // Dùng số đòn server xác nhận thật (-9/-12/45) cho hits_per_min — không bao giờ hiện số đòn gửi ảo
         self.stats.total_hits = self.pacer.confirmed_hits as i64;
@@ -329,13 +400,51 @@ impl BotFsm {
             return;
         }
 
+        // P0: Captcha outcome reporting (server-authoritative -85 sub=2 explode / sub=1 attack after full submit)
+        if st.captcha_exploded_event {
+            st.captcha_exploded_event = false;
+            if self.captcha_answer_inflight || self.captcha_answer_done_ms > 0 {
+                self.outbound.push(OutboundEvent::Event {
+                    kind: "captcha_result".into(),
+                    message: "ok".into(),
+                });
+            }
+            self.captcha_answer_inflight = false;
+            self.captcha_answer_done_ms = 0;
+        }
+        if st.captcha_attack_event {
+            st.captcha_attack_event = false;
+            if self.captcha_answer_done_ms > 0 && self.captcha_chars.is_empty() {
+                self.outbound.push(OutboundEvent::Event {
+                    kind: "captcha_result".into(),
+                    message: "wrong".into(),
+                });
+                self.captcha_answer_inflight = false;
+                self.captcha_answer_done_ms = 0;
+            }
+        }
+
         // P0: Captcha
         if let Some(cap) = &st.captcha {
+            if st.captcha_seq != self.captcha_seen_seq {
+                let replaced_active = self.captcha_seen_seq != 0;
+                self.captcha_seen_seq = st.captcha_seq;
+                self.captcha_last_sent_ms = 0;
+                self.captcha_retries = 0;
+                if replaced_active {
+                    self.captcha_chars.clear();
+                    self.captcha_answer_inflight = false;
+                    self.captcha_answer_done_ms = 0;
+                }
+            }
             if let Some(ch) = self.captcha_chars.front().copied() {
                 if now_ms >= self.captcha_next_char_ms {
                     self.captcha_chars.pop_front();
                     self.captcha_next_char_ms = now_ms + 150;
                     out_pkts.push(tx::mob_captcha_char(ch));
+                    if self.captcha_chars.is_empty() {
+                        self.captcha_answer_done_ms = now_ms;
+                    }
                 }
             } else if self.captcha_retries < 6 && (self.captcha_last_sent_ms == 0 || now_ms - self.captcha_last_sent_ms >= 8000) {
                 self.captcha_last_sent_ms = now_ms;
@@ -351,6 +460,8 @@ impl BotFsm {
             self.captcha_retries = 0;
             self.captcha_last_sent_ms = 0;
             self.captcha_chars.clear();
+            self.captcha_answer_inflight = false;
+            self.captcha_answer_done_ms = 0;
         }
 
         // P0b: Chết -> Hồi sinh về nhà + kích hoạt Goback
@@ -372,10 +483,14 @@ impl BotFsm {
                 }
             }
             self.set_status("Dead", "Hồi sinh về nhà");
-            out_pkts.push(tx::return_town_from_dead());
+            if self.last_revive_ms == 0 || now_ms - self.last_revive_ms >= 1200 {
+                self.last_revive_ms = now_ms;
+                out_pkts.push(tx::return_town_from_dead());
+            }
             return;
         }
         self.was_dead = false;
+        self.last_revive_ms = 0;
 
         // Ăn đậu sinh tồn
         if now_ms - self.last_bean_ms >= 10_000 {
@@ -405,12 +520,32 @@ impl BotFsm {
         // Tiện ích thụ động (Nho, Xin đậu bang, Cây đậu, Tiềm năng, Bông tai Porata, Vứt/Dùng item theo ID)
         self.shop_bag.tick_passive(st, &self.profile, world, now_ms, out_pkts);
 
-        // Chạy Navigator nếu đang di chuyển sang map khác
+        // Chạy Navigator nếu đang di chuyển sang map khác (tôn trọng train_mode == "chay" -> cấm blink TĐLT khi Xmap)
+        let tdlt_active = is_tdlt_active(st, now_ms);
+        let use_tdlt_mode = self.profile.train_mode == "tdlt" && tdlt_active;
         if self.nav.is_busy() {
             self.pacer.clear_pending();
-            let nav_pkts = self.nav.tick(st, graph, world, now_ms);
+            let nav_pkts = self.nav.tick_ex(st, graph, world, use_tdlt_mode, now_ms);
             out_pkts.extend(nav_pkts);
+            if self.nav.pending_logs.len() > 16 {
+                let drop_n = self.nav.pending_logs.len() - 16;
+                self.nav.pending_logs.drain(..drop_n);
+            }
             if self.nav.is_busy() {
+                if self.fsm_state != "GobackHome"
+                    && self.fsm_state != "ShopBag"
+                    && self.fsm_state != "NavigateFarm"
+                {
+                    let goal_id = self.nav.target_map.unwrap_or(st.map_id);
+                    if self.goback.need_home_recover {
+                        let reason = self.goback.recover_reason.clone();
+                        self.set_status("GobackHome", format!("Về nhà ({})", reason));
+                    } else if self.active_shop_task != BagShopTask::None {
+                        self.set_status("ShopBag", format!("Đi tới Map {}", goal_id));
+                    } else {
+                        self.set_status("NavigateFarm", format!("Đi tới Map {}", goal_id));
+                    }
+                }
                 return;
             }
         }
@@ -456,7 +591,6 @@ impl BotFsm {
         }
 
         // P3: Tác vụ Shop / Rương
-        let tdlt_active = is_tdlt_active(st, now_ms);
         if self.active_shop_task == BagShopTask::None {
             self.active_shop_task = self.shop_bag.detect_task(st, &self.profile, world, tdlt_active, now_ms, out_pkts);
         }
@@ -588,11 +722,11 @@ impl BotFsm {
         let (ref_rx, ref_ry) = ref_skill.as_ref().map(effective_skill_range).unwrap_or((48, 48));
         let has_mob_in_range = has_any_mob_in_range(st, &mob_refs_pre, ref_rx, ref_ry);
 
-        // P5: Hút đồ rơi thông minh (đang dọn cụm quái chỉ hút <= 180px + đồ hiếm; dọn xong hút toàn map TĐLT)
+        // P5: Hút đồ rơi thông minh (chỉ dùng tầm hút TĐLT khi train_mode == "tdlt" && tdlt_active)
         let mut picked_loot = false;
         if now_ms - self.last_loot_ms >= 380 {
             let prev_pkts = out_pkts.len();
-            if let Some(rare) = try_pick_item(st, &self.profile, world, &mut self.stats, tdlt_active, has_mob_in_range, out_pkts) {
+            if let Some(rare) = try_pick_item(st, &self.profile, world, &mut self.stats, use_tdlt_mode, has_mob_in_range, out_pkts) {
                 self.last_loot_ms = now_ms;
                 self.outbound.push(OutboundEvent::Event {
                     kind: "loot_rare".into(),
@@ -625,163 +759,8 @@ impl BotFsm {
             return;
         }
 
-        // P5c: Tàn sát cả khu mượt chuẩn TeaMobi v250 (Blink 0 hoạt ảnh + đánh ngay cùng tick)
-        self.step_combat(st, world, &mobs_snap, ref_skill.as_ref(), tdlt_active, picked_loot, now_ms, out_pkts);
-    }
-
-    fn step_combat(
-        &mut self,
-        st: &mut SessionState,
-        world: &Arc<SharedWorld>,
-        mobs_snap: &[crate::state::MobState],
-        ref_skill: Option<&crate::world::shared::SkillMeta>,
-        tdlt_active: bool,
-        picked_loot: bool,
-        now_ms: i64,
-        out_pkts: &mut Vec<Packet>,
-    ) {
-        if mobs_snap.is_empty() {
-            self.pacer.clear_pending_preserve_confirmed(st.last_hit_confirm_ms);
-            self.same_mob_miss_count = 0;
-            if self.wait_mob_since_ms == 0 {
-                self.wait_mob_since_ms = now_ms;
-            } else if now_ms - self.wait_mob_since_ms >= 16_000
-                && !is_offline_map(st.map_id)
-                && !st.mobs.is_empty()
-                && st.mobs.iter().all(|m| m.is_die || m.hp <= 0 || m.status == 0)
-            {
-                // Anti-stuck WaitMob watchdog: quái NRO hồi sinh 5-8s; nếu kẹt chết giả >16s do mất gói -13 -> tự hồi để quét lại!
-                self.wait_mob_since_ms = now_ms;
-                for m in &mut st.mobs {
-                    m.is_die = false;
-                    m.status = 5;
-                    if m.hp <= 0 {
-                        m.hp = m.max_hp.max(1);
-                    }
-                }
-                return;
-            }
-            if self.profile.switch_zone_when_empty {
-                let (acted, switched, lbl) = self.kilis_zone.try_step_empty_zone_switch(st, &self.profile, world, &mut self.boss_radar, self.goback.resolve_target_zone(&self.profile), picked_loot, self.last_map_load_ms, now_ms, out_pkts);
-                if acted { if switched { self.last_zone_switch_ms = now_ms; self.pacer.clear_pending(); } self.set_status("EmptyZone", lbl); return; }
-                if !lbl.is_empty() { self.set_status("WaitMob", lbl); return; }
-            }
-            self.set_status("WaitMob", "Đợi quái hồi sinh");
-            if self.profile.anti_afk_mode != "off" && now_ms - self.last_anti_afk_ms >= 45_000 {
-                self.last_anti_afk_ms = now_ms;
-                let nx = (st.cx + if st.cx > 100 { -18 } else { 18 }).max(24);
-                step_move_bounded(st, &mut self.last_move_ms, nx, st.cy, 48, true, now_ms, out_pkts);
-            }
-            return;
-        }
-        self.wait_mob_since_ms = 0;
-
-        let skill = pick_attack_skill(st, &self.profile, world, &self.pacer, now_ms);
-        let (rx, ry) = skill
-            .as_ref()
-            .or(ref_skill)
-            .map(effective_skill_range)
-            .unwrap_or((48, 48));
-
-        let tdlt_blink = tdlt_active && self.profile.tele_to_mob_tdlt;
-        let tdlt_stand_still = self.profile.train_mode == "tdlt" && tdlt_active && !self.profile.tele_to_mob_tdlt;
-        // TĐLT Blink chuẩn Mod PC (< 51px): luôn áp sát <= 50px quanh quái để chống hụt do quái đi bộ lệch tâm
-        let (pick_rx, pick_ry) = if tdlt_blink {
-            ((rx - 52).clamp(36, 50), (ry - 24).clamp(36, 50))
-        } else {
-            (rx, ry)
-        };
-
-        let mob_refs: Vec<&_> = mobs_snap.iter().collect();
-        let Some((primary, attack_pool, ks_active)) = select_combat_target(
-            st, &mob_refs, pick_rx, pick_ry, tdlt_blink, self.profile.ks_skip_hp_pct, now_ms,
-        ) else { return };
-
-        let same_mob = self.last_target_mob_id == Some(primary.mob_id);
-        if !same_mob || (st.last_hit_confirm_ms >= self.last_attack_ms && self.last_attack_ms > 0) {
-            self.same_mob_miss_count = 0;
-        }
-        let dist_center_x = (st.cx - primary.x).abs();
-        let dist_center_y = (st.cy - primary.y).abs();
-        let force_snap_center = tdlt_blink && same_mob && self.same_mob_miss_count >= 1 && (dist_center_x > 24 || dist_center_y > 24);
-        if same_mob && self.same_mob_miss_count >= 4 {
-            self.pacer.clear_pending_preserve_confirmed(st.last_hit_confirm_ms);
-            self.same_mob_miss_count = 0;
-        }
-
-        if !tdlt_stand_still {
-            if force_snap_center || dist_center_x > pick_rx || dist_center_y > pick_ry {
-                let is_fly = is_fly_mob(primary, world);
-                // TĐLT Blink: nhảy THẲNG vào tâm (primary.x, primary.y) giống GameScr.cs để 0% miss vì quái đi bộ lệch tâm
-                let stand_x = if tdlt_blink || is_fly {
-                    primary.x
-                } else {
-                    compute_cluster_stand_x(primary, &mob_refs, rx)
-                };
-                let moved = if tdlt_blink {
-                    step_tdlt_blink(st, &mut self.last_move_ms, stand_x, primary.y, !is_fly, now_ms, out_pkts)
-                } else {
-                    step_move_bounded(st, &mut self.last_move_ms, stand_x, primary.y, 108, !is_fly, now_ms, out_pkts)
-                };
-                // Nếu chưa blink được (cooldown 90ms) hoặc vẫn ngoài tầm thật -> đợi tick kế, cấm xả đòn hụt!
-                if !moved || (st.cx - primary.x).abs() > rx || (st.cy - primary.y).abs() > ry {
-                    self.pacer.clear_pending_preserve_confirmed(st.last_hit_confirm_ms);
-                    self.set_status("MoveMob", if tdlt_blink { "Blink tàn sát" } else { "Lướt tới cụm quái" });
-                    return;
-                }
-            }
-        }
-
-        let Some(skill) = skill else {
-            if now_ms - self.last_attack_ms >= 1800 {
-                self.set_status("Cooldown", "Hồi chiêu");
-            }
-            return;
-        };
-
-        let is_auto = self.profile.attack_pace_mode.eq_ignore_ascii_case("auto");
-        let min_gap = if is_auto || self.profile.attack_pace_mode.eq_ignore_ascii_case("turbo") { 180 } else { 240 };
-        if now_ms - self.last_attack_ms < min_gap {
-            return;
-        }
-
-        let eff_cd = self.pacer.compute_cooldown_ms(skill.template_id, skill.cooldown_ms, &self.profile.attack_pace_mode);
-        let solo_zone = st.count_other_players() == 0;
-        let in_warmup = now_ms - st.map_entered_ms < 2000;
-        let prev_confirmed = self.pacer.confirmed_hits;
-        let prev_missed = self.pacer.missed_hits;
-        self.pacer.on_attack_sent(now_ms, st.last_hit_confirm_ms, eff_cd, is_auto, solo_zone, in_warmup);
-        if same_mob && self.last_attack_ms > 0 {
-            if self.pacer.confirmed_hits > prev_confirmed {
-                self.same_mob_miss_count = 0;
-            } else if self.pacer.missed_hits > prev_missed {
-                self.same_mob_miss_count = self.same_mob_miss_count.saturating_add(1);
-            }
-        } else {
-            self.same_mob_miss_count = 0;
-        }
-        fire_fast_attack(st, &skill, primary, &attack_pool, tdlt_stand_still, now_ms, out_pkts);
-        self.last_target_mob_id = Some(primary.mob_id);
-        self.last_attack_ms = now_ms;
-        let tag = if tdlt_blink { "TĐLT Tàn sát" } else if tdlt_active { "TĐLT Đứng im" } else { "Up Chay" };
-        let ks_tag = if ks_active { format!(" · KS<{}%", self.profile.ks_skip_hp_pct) } else { String::new() };
-        self.set_status("TrainCombat", format!("{}{} · {} ({}ms)", tag, ks_tag, skill.name, eff_cd));
-    }
-
-    fn check_targets_reached(&self, st: &SessionState, now_ms: i64) -> Option<String> {
-        if self.profile.target_power > 0 && st.power >= self.profile.target_power {
-            return Some(format!("Đạt SM {} >= {}", st.power, self.profile.target_power));
-        }
-        if self.profile.target_gold > 0 && st.xu >= self.profile.target_gold {
-            return Some(format!("Đạt Vàng {} >= {}", st.xu, self.profile.target_gold));
-        }
-        if self.profile.max_online_minutes > 0 {
-            let limit_ms = (self.profile.max_online_minutes as i64) * 60_000;
-            if now_ms - self.session_start_ms >= limit_ms {
-                return Some(format!("Đạt thời gian treo {} phút", self.profile.max_online_minutes));
-            }
-        }
-        None
+        // P5c: Tàn sát cả khu mượt chuẩn TeaMobi v250 (tuân thủ nghiêm ngặt train_mode == "chay" vs "tdlt")
+        self.step_combat(st, world, &mobs_snap, ref_skill.as_ref(), use_tdlt_mode, picked_loot, now_ms, out_pkts);
     }
 
     fn set_status(&mut self, state: &str, text: impl Into<String>) {
@@ -789,3 +768,10 @@ impl BotFsm {
         self.status_text = text.into();
     }
 }
+
+#[path = "fsm_combat.rs"]
+mod combat_step;
+
+#[cfg(test)]
+#[path = "fsm_tests.rs"]
+mod tests;

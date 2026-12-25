@@ -92,6 +92,27 @@ func FocusWindow(hwnd uintptr) {
 	_, _, _ = procSetForegroundWindow.Call(hwnd)
 }
 
+// ResizeWindow đổi kích thước vùng client của 1 cửa sổ game mà giữ nguyên tọa độ góc trên trái.
+func ResizeWindow(hwnd uintptr, targetW, targetH int) {
+	if hwnd == 0 || targetW < 120 || targetH < 90 {
+		return
+	}
+	var wr, cr rect
+	if ok, _, _ := procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&wr))); ok == 0 {
+		return
+	}
+	padW, padH := 16, 39
+	if okC, _, _ := procGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&cr))); okC != 0 {
+		rw, rh := int(wr.Right-wr.Left), int(wr.Bottom-wr.Top)
+		cw, ch := int(cr.Right-cr.Left), int(cr.Bottom-cr.Top)
+		if rw > cw && rh > ch {
+			padW = rw - cw
+			padH = rh - ch
+		}
+	}
+	_, _, _ = procMoveWindow.Call(hwnd, uintptr(wr.Left), uintptr(wr.Top), uintptr(targetW+padW), uintptr(targetH+padH), 1)
+}
+
 // ArrangeGrid tự xếp lưới tất cả cửa sổ game vừa khít WorkArea màn hình.
 func ArrangeGrid(hwnds []uintptr, targetW, targetH int) {
 	valid := make([]uintptr, 0, len(hwnds))
@@ -171,7 +192,7 @@ func enumCloseCrashDialogsProc(hwnd uintptr, lparam uintptr) uintptr {
 		_, _, _ = procPostMessageW.Call(hwnd, wmClose, 0, 0)
 		return 1
 	}
-	if strings.Contains(title, "nroclient250.exe") {
+	if strings.Contains(title, "nro-client.exe") || strings.Contains(title, "nroclient250.exe") {
 		var clsBuf [64]uint16
 		cn, _, _ := procGetClassNameW.Call(hwnd, uintptr(unsafe.Pointer(&clsBuf[0])), uintptr(len(clsBuf)))
 		cls := ""

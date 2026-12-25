@@ -8,19 +8,43 @@ use crate::world::shared::{ItemTemplateMeta, MobTemplateMeta, NpcTemplateMeta, S
 pub fn parse_tile_set(rd: &mut Reader<'_>, world: &Arc<SharedWorld>) -> io::Result<()> {
     let n_tile = rd.read_u8()? as usize;
     let mut sets = Vec::with_capacity(n_tile);
-    for _ in 0..n_tile {
-        let n_type = rd.read_u8()? as usize;
+    'outer: for _ in 0..n_tile {
+        if rd.remaining() == 0 {
+            break;
+        }
+        let Ok(n_type_b) = rd.read_u8() else {
+            break;
+        };
+        let n_type = n_type_b as usize;
         let mut rules = Vec::with_capacity(n_type);
         for _ in 0..n_type {
-            let mask = rd.read_i32()?;
-            let n_idx = rd.read_u8()? as usize;
-            let indices = rd.read_bytes(n_idx)?.to_vec();
-            rules.push((mask, indices));
+            let Ok(mask) = rd.read_i32() else {
+                if !rules.is_empty() {
+                    sets.push(rules);
+                }
+                break 'outer;
+            };
+            let Ok(n_idx_b) = rd.read_u8() else {
+                if !rules.is_empty() {
+                    sets.push(rules);
+                }
+                break 'outer;
+            };
+            let n_idx = n_idx_b as usize;
+            let Ok(indices) = rd.read_bytes(n_idx) else {
+                if !rules.is_empty() {
+                    sets.push(rules);
+                }
+                break 'outer;
+            };
+            rules.push((mask, indices.to_vec()));
         }
         sets.push(rules);
     }
-    if let Ok(mut w) = world.tile_sets.write() {
-        w.sets = sets;
+    if !sets.is_empty() {
+        if let Ok(mut w) = world.tile_sets.write() {
+            w.sets = sets;
+        }
     }
     Ok(())
 }
@@ -178,4 +202,47 @@ pub fn parse_item_new(rd: &mut Reader<'_>, world: &Arc<SharedWorld>, forced_type
         }
     }
     Ok(t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn parse_tile_set_handles_teamobi_truncated_tail() {
+        // TeaMobi Super 3 sends cmd=-82 declaring n_tile=37 but truncating trailing set(s) at EOF.
+        // C# Controller.cs:916 catches EOF after already writing earlier tile sets into TileMap.tileType.
+        let mut raw = Vec::new();
+        raw.push(3u8); // declares 3 tile sets, only 2 complete + truncated 3rd
+        // Set 0 (tile_id=1): 1 rule T_TOP(2) on tile index 1, 2
+        raw.push(1u8);
+        raw.extend_from_slice(&2i32.to_be_bytes());
+        raw.push(2u8);
+        raw.extend_from_slice(&[1u8, 2u8]);
+        // Set 1 (tile_id=2): 1 rule T_SOLIDGROUND(4096) on tile index 5
+        raw.push(1u8);
+        raw.extend_from_slice(&4096i32.to_be_bytes());
+        raw.push(1u8);
+        raw.push(5u8);
+        // Set 2 truncated right after n_type=2 (EOF before mask/indices)
+        raw.push(2u8);
+        raw.extend_from_slice(&2i32.to_be_bytes());
+        raw.push(3u8);
+        raw.push(9u8); // missing 2 bytes -> EOF
+
+        let world = SharedWorld::load(Path::new("."));
+        let mut rd = Reader::new(&raw);
+        parse_tile_set(&mut rd, &world).expect("must gracefully accept truncated TeaMobi -82 tail");
+
+        let sets_len = world.tile_sets.read().unwrap().sets.len();
+        assert_eq!(sets_len, 2, "must preserve all completed tile sets before EOF");
+        let grid = crate::world::shared::MapGrid {
+            tmw: 2,
+            tmh: 1,
+            maps: vec![1, 5],
+        };
+        assert_eq!(world.build_tile_types(1, &grid), vec![2, 0]);
+        assert_eq!(world.build_tile_types(2, &grid), vec![0, 4096]);
+    }
 }

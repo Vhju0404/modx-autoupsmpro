@@ -200,9 +200,24 @@ impl ComboRunner {
             }
 
             let status = match tid {
-                19 => Some(9i8),  // Khiên
-                13 => Some(6i8),  // Biến khỉ
-                12 => Some(8i8),  // Đẻ trứng
+                19 => {
+                    if st.protect_eff {
+                        continue;
+                    }
+                    Some(9i8) // Khiên
+                }
+                13 => {
+                    if st.is_monkey {
+                        continue;
+                    }
+                    Some(6i8) // Biến khỉ
+                }
+                12 => {
+                    if st.has_mob_me {
+                        continue;
+                    }
+                    Some(8i8) // Đẻ trứng
+                }
                 21 => Some(10i8), // Huýt sáo
                 6 => Some(0i8),   // TDHS
                 8 => {

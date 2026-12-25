@@ -1,6 +1,6 @@
 use crate::bot::profile::TrainProfile;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct GobackState {
     pub runtime_map_id: Option<u16>,
     pub runtime_zone_id: i8,
@@ -10,6 +10,21 @@ pub struct GobackState {
     pub need_return_coords: bool,
     pub recover_reason: String,
     pub last_chicken_ms: i64,
+}
+
+impl Default for GobackState {
+    fn default() -> Self {
+        Self {
+            runtime_map_id: None,
+            runtime_zone_id: -1,
+            runtime_x: 0,
+            runtime_y: 0,
+            need_home_recover: false,
+            need_return_coords: false,
+            recover_reason: String::new(),
+            last_chicken_ms: 0,
+        }
+    }
 }
 
 impl GobackState {
@@ -81,7 +96,7 @@ impl GobackState {
         if p.farm_zone_id >= 0 {
             return p.farm_zone_id;
         }
-        if p.goback_enabled && p.lock_zone && self.runtime_zone_id >= 0 {
+        if p.goback_enabled && p.lock_zone && self.runtime_map_id.is_some() && self.runtime_zone_id >= 0 {
             return self.runtime_zone_id;
         }
         -1

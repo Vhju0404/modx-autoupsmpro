@@ -86,3 +86,71 @@ func TestSolveAndCheckKey(t *testing.T) {
 		t.Fatalf("CheckKey dead mismatch: %+v", badRes)
 	}
 }
+
+func TestSolveWithMetaAndFeedbackLoop(t *testing.T) {
+	imgB64 := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	wantSID := SHA256Base64Bytes(imgB64)
+	if !IsValidSampleID(wantSID) {
+		t.Fatalf("invalid computed sha256: %q", wantSID)
+	}
+
+	var gotFeedbacks []map[string]interface{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/solve-text":
+			w.Header().Set("X-Sample-Id", wantSID)
+			_, _ = w.Write([]byte("true|13579"))
+		case "/api/feedback":
+			if r.Header.Get("X-API-Key") != "ab_good" {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			var payload map[string]interface{}
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			gotFeedbacks = append(gotFeedbacks, payload)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"recorded":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	solveURL := srv.URL + "/api/solve-text"
+	res, err := SolveBase64WithMeta(context.Background(), solveURL, "ab_good", imgB64)
+	if err != nil || res.Answer != "13579" || res.SampleID != wantSID {
+		t.Fatalf("SolveBase64WithMeta mismatch: res=%+v err=%v", res, err)
+	}
+
+	// ok=true must NOT upload image_base64
+	if err := SendFeedback(context.Background(), solveURL, "ab_good", FeedbackPayload{
+		SampleID: res.SampleID, OK: true, Predicted: res.Answer, ImageB64: imgB64,
+	}); err != nil {
+		t.Fatalf("SendFeedback ok=true error: %v", err)
+	}
+	// ok=false MUST attach predicted + image_base64
+	if err := SendFeedback(context.Background(), solveURL, "ab_good", FeedbackPayload{
+		SampleID: res.SampleID, OK: false, Predicted: res.Answer, ImageB64: imgB64,
+	}); err != nil {
+		t.Fatalf("SendFeedback ok=false error: %v", err)
+	}
+	// Empty sample_id (e.g. third-party service) must be silent no-op
+	if err := SendFeedback(context.Background(), solveURL, "ab_good", FeedbackPayload{
+		SampleID: "", OK: true,
+	}); err != nil {
+		t.Fatalf("SendFeedback empty sample_id should be no-op: %v", err)
+	}
+
+	if len(gotFeedbacks) != 2 {
+		t.Fatalf("expected 2 feedback POSTs, got %d", len(gotFeedbacks))
+	}
+	if gotFeedbacks[0]["ok"] != true || gotFeedbacks[0]["image_base64"] != nil {
+		t.Fatalf("ok=true payload unexpected: %+v", gotFeedbacks[0])
+	}
+	if gotFeedbacks[1]["ok"] != false || gotFeedbacks[1]["predicted"] != "13579" || gotFeedbacks[1]["image_base64"] != imgB64 {
+		t.Fatalf("ok=false payload unexpected: %+v", gotFeedbacks[1])
+	}
+}

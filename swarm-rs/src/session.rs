@@ -8,9 +8,10 @@ use crate::bot::fsm::BotFsm;
 use crate::bot::profile::TrainProfile;
 use crate::ipc::HubBridge;
 use crate::proto::{rx, tx};
+use crate::relay::{drive_session_relay, on_server_rx, LiveRelayServer, SessionRelayCache};
 use crate::session_conn::{
     adaptive_telemetry_interval, apply_server_cmd, connect_backoff_duration, wait_world_warmup,
-    ActiveSessionGuard, LiveConn, SessionConfig, SessionOutcome,
+    ActiveSessionGuard, LiveConn, SessionConfig, SessionOutcome, ViewerControl,
 };
 use crate::state::{ScreenPhase, SessionState};
 use crate::text::fold_vi;
@@ -36,6 +37,12 @@ pub async fn run_farm_session(
     };
 
     let mut fsm = BotFsm::new(initial_profile);
+    let mut viewer = ViewerControl {
+        want_relay: false,
+        privacy_mode: cfg.privacy_mode,
+        force_relog: false,
+    };
+    let mut live_relay: Option<LiveRelayServer> = None;
     let started = Instant::now();
     let mut streak = 0u32;
 
@@ -49,29 +56,63 @@ pub async fn run_farm_session(
             return SessionOutcome::StoppedByControl;
         }
 
-        let proxy = cfg.base_proxy.clone();
+        let proxy = if cfg.base_proxy.is_sticky_template() {
+            cfg.base_proxy.with_session_id(&crate::proxy::random_session_id())
+        } else {
+            cfg.base_proxy.clone()
+        };
+        let mut st = SessionState::default();
+        if streak == 0 {
+            fsm.fsm_state = "Connecting".into();
+            fsm.status_text = "Đang kết nối máy chủ...".into();
+            if let Some(h) = hub.as_ref() {
+                h.send_telemetry(&st, &fsm, &world, started.elapsed().as_millis() as i64);
+            }
+        }
         let mut conn = match LiveConn::connect_and_handshake(&proxy, &cfg.server, &world.info_blob).await {
             Ok(c) => {
                 streak = 0;
                 c
             }
-            Err(_) => {
+            Err(e) => {
                 streak += 1;
-                sleep(connect_backoff_duration(streak)).await;
+                let backoff = connect_backoff_duration(streak);
+                fsm.fsm_state = "Reconnect".into();
+                fsm.status_text = format!("Lỗi kết nối ({}) — thử lại sau {}s", e.kind(), backoff.as_secs().max(1));
+                if let Some(h) = hub.as_ref() {
+                    h.send_telemetry(&st, &fsm, &world, started.elapsed().as_millis() as i64);
+                }
+                let wait_until = Instant::now() + backoff;
+                while Instant::now() < wait_until {
+                    if let Some(rx_s) = stop_rx.as_mut() {
+                        if rx_s.try_recv().is_ok() {
+                            return SessionOutcome::StoppedByControl;
+                        }
+                    }
+                    sleep(Duration::from_millis(200)).await;
+                }
                 continue;
             }
         };
 
-        let mut st = SessionState::default();
+        let mut relay_cache = SessionRelayCache::default();
         st.phase = ScreenPhase::LoggingIn;
         if conn.send(&tx::login(&cfg.cred.username, &cfg.cred.password)).await.is_err() {
             conn.shutdown().await;
             streak += 1;
-            sleep(connect_backoff_duration(streak)).await;
+            let wait_until = Instant::now() + connect_backoff_duration(streak);
+            while Instant::now() < wait_until {
+                if let Some(rx_s) = stop_rx.as_mut() {
+                    if rx_s.try_recv().is_ok() {
+                        return SessionOutcome::StoppedByControl;
+                    }
+                }
+                sleep(Duration::from_millis(200)).await;
+            }
             continue;
         }
 
-        let login_started = Instant::now();
+        let mut login_started = Instant::now();
         let mut loading_map_since: Option<Instant> = None;
         let mut last_tick = Instant::now();
         let mut last_tele = Instant::now();
@@ -83,22 +124,40 @@ pub async fn run_farm_session(
         loop {
             if let Some(rx_s) = stop_rx.as_mut() {
                 if rx_s.try_recv().is_ok() {
+                    drop(live_relay.take());
                     conn.shutdown().await;
                     return SessionOutcome::StoppedByControl;
                 }
             }
             if cfg.farm_max_secs > 0 && started.elapsed().as_secs() >= cfg.farm_max_secs {
+                drop(live_relay.take());
                 conn.shutdown().await;
                 return SessionOutcome::StoppedByControl;
             }
 
             let now_ms = started.elapsed().as_millis() as i64;
 
+            // TeaMobi `cmd=122` login cooldown: keep TCP socket OPEN and resend `tx::login` once due
+            if !st.has_entered_world() && st.login_retry_after_ms > 0 {
+                if now_ms >= st.login_retry_after_ms {
+                    st.login_retry_after_ms = 0;
+                    login_started = Instant::now();
+                    if conn.send(&tx::login(&cfg.cred.username, &cfg.cred.password)).await.is_err() {
+                        break;
+                    }
+                } else {
+                    let rem = ((st.login_retry_after_ms - now_ms + 999) / 1000).max(1);
+                    fsm.fsm_state = "Cooldown".into();
+                    fsm.status_text = format!("Chờ cooldown đăng nhập ({}s)...", rem);
+                }
+            }
+
             // Watchdog chống treo Connecting lúc đăng nhập (chỉ áp dụng khi CHƯA vào game;
-            // khi đã vào game và đang chờ tải template map mới thì đo riêng 15s để không đá nhầm kết nối khỏe).
+            // khi đang chờ `cmd=122` mở rộng lên 65s; khi đang tải template map đo riêng 15s).
             if !st.has_entered_world() {
                 loading_map_since = None;
-                if login_started.elapsed() >= Duration::from_secs(20) {
+                let preworld_limit = if st.login_retry_after_ms > 0 { 65 } else { 20 };
+                if login_started.elapsed() >= Duration::from_secs(preworld_limit) {
                     fsm.fsm_state = "Reconnect".into();
                     fsm.status_text = "Quá thời gian vào game — kết nối lại".into();
                     if let Some(h) = hub.as_ref() {
@@ -120,14 +179,63 @@ pub async fn run_farm_session(
                 loading_map_since = None;
             }
 
-            // Khi đã vào map: nhận gói 6ms / tick 8ms để giảm trễ lượng tử nhịp đánh; lúc đăng nhập giữ nhẹ 35ms/50ms
+            // Drive zero-disconnect Live Relay (`[Soi]`) if active or requested
+            if live_relay.is_some() || viewer.want_relay {
+                if !drive_session_relay(
+                    &mut live_relay,
+                    &mut viewer,
+                    &mut conn,
+                    hub.as_ref(),
+                    &world,
+                    &relay_cache,
+                    &mut st,
+                    &mut fsm,
+                    now_ms,
+                )
+                .await
+                {
+                    break;
+                }
+            }
+
+            // Khi có `[Soi]` đang gắn: 2–3ms để đồng bộ đồ họa/sprite tức thì; chạy ẩn: 6ms trong map / 35ms lúc đăng nhập
             let in_world = st.in_world();
-            let recv_ms = if in_world { 6 } else { 35 };
+            let recv_ms = if let Some(ref r) = live_relay {
+                if r.is_live() { 3 } else { 2 }
+            } else if in_world {
+                6
+            } else {
+                35
+            };
             match conn.recv_timeout(Duration::from_millis(recv_ms)).await {
                 Ok(Some(pkt)) => {
                     let replies = rx::handle_packet(&pkt, &mut st, &world, now_ms);
+                    on_server_rx(&pkt, &world, &mut relay_cache, &mut live_relay, st.char_id);
                     if !replies.is_empty() && conn.send_all(&replies).await.is_err() {
                         break;
+                    }
+                    if live_relay.is_some() {
+                        let mut burst_err = false;
+                        for _ in 0..48 {
+                            match conn.recv_timeout(Duration::from_millis(1)).await {
+                                Ok(Some(p2)) => {
+                                    let r2 = rx::handle_packet(&p2, &mut st, &world, now_ms);
+                                    on_server_rx(&p2, &world, &mut relay_cache, &mut live_relay, st.char_id);
+                                    if !r2.is_empty() && conn.send_all(&r2).await.is_err() {
+                                        burst_err = true;
+                                        break;
+                                    }
+                                }
+                                Ok(None) => break,
+                                Err(_) => {
+                                    burst_err = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if burst_err {
+                            break;
+                        }
                     }
                     if st.phase == ScreenPhase::ChooseChar && !st.choose_chars.is_empty() {
                         let pid = st.choose_chars[0].0;
@@ -187,11 +295,17 @@ pub async fn run_farm_session(
             let mut out_pkts = Vec::new();
             if let Some(h) = hub.as_mut() {
                 while let Some(cmd) = h.try_recv() {
-                    if apply_server_cmd(cmd, &mut fsm, &mut st, now_ms, &mut out_pkts) {
+                    if apply_server_cmd(cmd, &mut fsm, &mut st, now_ms, &mut out_pkts, Some(&mut viewer)) {
+                        drop(live_relay.take());
                         conn.shutdown().await;
                         return SessionOutcome::StoppedByControl;
                     }
                 }
+            }
+            if viewer.force_relog {
+                viewer.force_relog = false;
+                retry_wait_secs = Some(1);
+                break;
             }
 
             let tick_ms = if st.in_world() { 8 } else { 50 };
@@ -214,11 +328,13 @@ pub async fn run_farm_session(
 
             if fsm.target_reached && fsm.profile.stop_on_target {
                 let msg = fsm.status_text.clone();
+                drop(live_relay.take());
                 conn.shutdown().await;
                 return SessionOutcome::TargetReached(msg);
             }
         }
 
+        drop(live_relay.take());
         conn.shutdown().await;
         if let Some(err) = fatal_err {
             return SessionOutcome::FatalAuth(err);

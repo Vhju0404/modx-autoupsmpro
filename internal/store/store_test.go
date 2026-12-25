@@ -35,8 +35,8 @@ func TestStoreVaultEncryptDecryptAndNormalize(t *testing.T) {
 	if saved.MobKindFilter != "fly" {
 		t.Fatalf("expected normalized mob_kind_filter=fly, got %q", saved.MobKindFilter)
 	}
-	if def := model.DefaultSettings(); !def.TeleToMobTDLT || def.MobKindFilter != "all" || def.AttackPaceMode != "auto" {
-		t.Fatalf("expected default TeleToMobTDLT=true, MobKindFilter=all, AttackPaceMode=auto, got %+v", def)
+	if def := model.DefaultSettings(); def.TeleToMobTDLT || def.MobKindFilter != "all" || def.AttackPaceMode != "auto" {
+		t.Fatalf("expected default TeleToMobTDLT=false, MobKindFilter=all, AttackPaceMode=auto, got %+v", def)
 	}
 
 	rawBytes, err := os.ReadFile(filepath.Join(dir, "settings.json"))
@@ -230,5 +230,11 @@ func TestKilisEmptyZoneAndTdltVariants(t *testing.T) {
 	}
 	if len(saved.DropItemIDs) != 1 || saved.DropItemIDs[0] != 225 {
 		t.Fatalf("TDLT 521/1523/1524 must be protected from drop list, got %v", saved.DropItemIDs)
+	}
+	// Legacy NroClient250.exe must auto-migrate to Pure Rust game\nro-client.exe
+	cfg.GameExePath = "game\\NroClient250.exe"
+	migrated, err := st.SaveSettings(cfg)
+	if err != nil || migrated.GameExePath != "game\\nro-client.exe" {
+		t.Fatalf("expected migration to game\\nro-client.exe, got %q err=%v", migrated.GameExePath, err)
 	}
 }

@@ -28,9 +28,14 @@ type Manager struct {
 	capGate         *captchaGateState
 	daily           *dailyTracker
 	runtimes        map[string]*model.AccountRuntime
+	relayPIDs       map[string]int
+	relayHWNDs      map[string]uintptr
+	wantViewer      map[string]bool
+	relayPendingAt  map[string]time.Time
 	desiredRun      map[string]bool
 	desiredHeadless map[string]bool
 	launching       map[string]bool
+	stoppedUntil    map[string]time.Time
 	bossZones       map[string]time.Time
 	bossAlertSentAt map[string]time.Time
 	lastZoneSplitAt map[string]time.Time
@@ -65,9 +70,14 @@ func New(st *store.Store, emit EventEmitter) *Manager {
 		capGate:         newCaptchaGate(),
 		daily:           newDailyTracker(st.DataDir()),
 		runtimes:        make(map[string]*model.AccountRuntime),
+		relayPIDs:       make(map[string]int),
+		relayHWNDs:      make(map[string]uintptr),
+		wantViewer:      make(map[string]bool),
+		relayPendingAt:  make(map[string]time.Time),
 		desiredRun:      make(map[string]bool),
 		desiredHeadless: make(map[string]bool),
 		launching:       make(map[string]bool),
+		stoppedUntil:    make(map[string]time.Time),
 		bossZones:       make(map[string]time.Time),
 		bossAlertSentAt: make(map[string]time.Time),
 		lastZoneSplitAt: make(map[string]time.Time),
@@ -187,9 +197,32 @@ func (m *Manager) StartAllWithMode(headless bool) (int, error) {
 }
 
 func (m *Manager) SwitchAccountMode(accountID string, toHeadless bool) error {
-	m.StopAccount(accountID)
-	time.Sleep(200 * time.Millisecond)
-	return m.StartAccountWithMode(accountID, toHeadless)
+	m.mu.Lock()
+	rt := m.runtimes[accountID]
+	running := rt != nil && (rt.Status == "running" || rt.Status == "starting")
+	if !running {
+		m.mu.Unlock()
+		return m.StartAccountWithMode(accountID, toHeadless)
+	}
+	if toHeadless {
+		// Chuyển 👁 Hiện -> 👻 Ẩn: chỉ đóng cửa sổ xem relay, giữ nguyên 100% phiên Rust IOCP (0ms ngắt mạng, 0 relog)!
+		m.wantViewer[accountID] = false
+		m.desiredHeadless[accountID] = true
+		delete(m.relayPendingAt, accountID)
+		rt.RunningMode = "headless"
+		rt.HWND = 0
+		m.mu.Unlock()
+		m.closeRelayViewer(accountID)
+		if acc, ok := m.store.GetAccountByID(accountID); ok {
+			m.addLog("INFO", acc.Username, "👻 Đã ẩn về chạy ngầm Rust (0ms ngắt mạng, giữ nguyên khu & chỉ số)")
+		}
+		m.ScheduleAutoArrange()
+		m.emitState()
+		return nil
+	}
+	m.mu.Unlock()
+	// Chuyển 👻 Ẩn -> 👁 Hiện: mở cửa sổ xem Pure Rust 30 FPS qua loopback Live Relay (0ms ngắt mạng, 0 relog)!
+	return m.OpenRelayViewer(accountID)
 }
 
 func (m *Manager) StopAccount(accountID string) {
@@ -220,6 +253,9 @@ func (m *Manager) startOneInternal(accountID string, headless bool, isRelog bool
 	m.launching[accountID] = true
 	m.desiredRun[accountID] = true
 	m.desiredHeadless[accountID] = headless
+	m.wantViewer[accountID] = !headless
+	delete(m.relayPendingAt, accountID)
+	delete(m.stoppedUntil, accountID)
 	rt := m.getOrCreateRuntimeLocked(accountID)
 	rt.Status = "starting"
 	rt.LastError = ""
@@ -257,6 +293,10 @@ func (m *Manager) startOneInternal(accountID string, headless bool, isRelog bool
 	}
 
 	m.mu.Lock()
+	if !m.desiredRun[accountID] {
+		m.mu.Unlock()
+		return nil
+	}
 	r0 := m.getOrCreateRuntimeLocked(accountID)
 	r0.ActiveProxy = prx.DisplayLabel
 	r0.FlashSession = prx.FlashSession
@@ -266,109 +306,81 @@ func (m *Manager) startOneInternal(accountID string, headless bool, isRelog bool
 	avoidZones := m.AvoidFarmZonesFor(accountID)
 	launchCfg := cfg
 	launchCfg.MaxOnlineMinutes = 0 // Go Manager quản lý đồng hồ ngày bền qua relog & bảo trì
-	if headless {
-		req := desktop.SwarmStartReq{
-			AccountID:       acc.ID,
-			Username:        acc.Username,
-			Password:        acc.Password,
-			Host:            sv.Host,
-			Port:            sv.Port,
-			Proxy:           prx.URI,
-			HubPort:         m.hub.Port(),
-			FarmMapID:       acc.FarmMapID,
-			FarmZoneID:      acc.FarmZoneID,
-			AvoidFarmZones:  avoidZones,
-			GobackEnabled:   acc.GobackEnabled,
-			GobackMapID:     acc.GobackMapID,
-			GobackZoneID:    acc.GobackZoneID,
-			GobackUseCoords: acc.GobackUseCoords,
-			GobackX:         acc.GobackX,
-			GobackY:         acc.GobackY,
-			TargetPower:     acc.TargetPower,
-			TargetGold:      acc.TargetGold,
-			Settings:        launchCfg,
-		}
-		pid, err := m.swarm.StartSession(cfg.GameExePath, req)
-		if err != nil {
-			m.mu.Lock()
-			r := m.getOrCreateRuntimeLocked(accountID)
-			r.Status = "error"
-			r.LastError = err.Error()
-			m.mu.Unlock()
-			m.addLog("ERROR", acc.Username, "Lỗi mở phiên ẩn Rust: "+err.Error())
-			return err
-		}
-		m.mu.Lock()
-		r := m.getOrCreateRuntimeLocked(accountID)
-		r.PID = pid
-		r.HWND = 0
-		r.Status = "running"
-		r.RunningMode = "headless"
-		r.LastHeartbeat = model.NowUnixMs()
-		m.mu.Unlock()
-		m.addLog("INFO", acc.Username, fmt.Sprintf("👻 Chạy ẩn Rust PID=%d (%s · %s)", pid, sv.Name, prx.DisplayLabel))
-		return nil
+	// Kiến trúc Unified Master: MỌI tài khoản (cả Hiện lẫn Ẩn) đều giữ phiên TCP TeaMobi duy nhất trong nro-swarm.exe
+	// để chuyển đổi 👁 Hiện <-> 👻 Ẩn tức thì 0ms ngắt mạng, 0 relog, 0 đổi khu!
+	req := desktop.SwarmStartReq{
+		AccountID:       acc.ID,
+		Username:        acc.Username,
+		Password:        acc.Password,
+		Host:            sv.Host,
+		Port:            sv.Port,
+		Proxy:           prx.URI,
+		HubPort:         m.hub.Port(),
+		PrivacyMode:     cfg.PrivacyMode,
+		FarmMapID:       acc.FarmMapID,
+		FarmZoneID:      acc.FarmZoneID,
+		AvoidFarmZones:  avoidZones,
+		GobackEnabled:   acc.GobackEnabled,
+		GobackMapID:     acc.GobackMapID,
+		GobackZoneID:    acc.GobackZoneID,
+		GobackUseCoords: acc.GobackUseCoords,
+		GobackX:         acc.GobackX,
+		GobackY:         acc.GobackY,
+		TargetPower:     acc.TargetPower,
+		TargetGold:      acc.TargetGold,
+		Settings:        launchCfg,
 	}
-
-	res, err := desktop.StartGame(desktop.LaunchSpec{
-		GameExePath:  cfg.GameExePath,
-		RuntimeDir:   m.store.RuntimeDir(),
-		Account:      acc,
-		Server:       sv,
-		Settings:     launchCfg,
-		ProxyStr:     prx.URI,
-		ProxyType:    prx.Type,
-		SocketPort:   m.hub.Port(),
-		WindowWidth:  cfg.WindowWidth,
-		WindowHeight: cfg.WindowHeight,
-		Headless:     false,
-		PrivacyMode:  cfg.PrivacyMode,
-		DisplayAlias: m.aliasForAccount(acc),
-		TitlePrefix:  cfg.WindowTitlePrefix,
-		OnProcessStarted: func(pid int) {
-			m.mu.Lock()
-			r := m.getOrCreateRuntimeLocked(accountID)
-			r.PID = pid
-			r.Status = "running"
-			r.RunningMode = "visible"
-			r.LastHeartbeat = model.NowUnixMs()
-			m.mu.Unlock()
-		},
-	})
+	pid, err := m.swarm.StartSession(cfg.GameExePath, req)
 	if err != nil {
 		m.mu.Lock()
 		r := m.getOrCreateRuntimeLocked(accountID)
 		r.Status = "error"
 		r.LastError = err.Error()
 		m.mu.Unlock()
-		m.addLog("ERROR", acc.Username, "Lỗi mở tab game: "+err.Error())
+		m.addLog("ERROR", acc.Username, "Lỗi mở phiên Rust: "+err.Error())
 		return err
 	}
-	if res.HWND != 0 {
-		m.mu.Lock()
-		r := m.getOrCreateRuntimeLocked(accountID)
-		r.HWND = res.HWND
+	m.mu.Lock()
+	if !m.desiredRun[accountID] {
 		m.mu.Unlock()
-		m.ScheduleAutoArrange()
+		m.swarm.StopSession(accountID)
+		return nil
 	}
-	m.addLog("INFO", acc.Username, fmt.Sprintf("👁 Mở tab game PID=%d (%s · %s)", res.PID, sv.Name, prx.DisplayLabel))
+	r := m.getOrCreateRuntimeLocked(accountID)
+	r.PID = pid
+	r.HWND = 0
+	r.Status = "running"
+	if m.wantViewer[accountID] {
+		r.RunningMode = "visible"
+	} else {
+		r.RunningMode = "headless"
+	}
+	r.LastHeartbeat = model.NowUnixMs()
+	m.mu.Unlock()
+	if headless {
+		m.addLog("INFO", acc.Username, fmt.Sprintf("👻 Chạy ẩn Rust PID=%d (%s · %s)", pid, sv.Name, prx.DisplayLabel))
+	} else {
+		m.addLog("INFO", acc.Username, fmt.Sprintf("👁 Chạy hiện Rust PID=%d (%s · %s · mở cửa sổ tự động khi vào map)", pid, sv.Name, prx.DisplayLabel))
+	}
 	return nil
 }
 
 func (m *Manager) stopOneInternal(accountID, reason string, keepDesired bool) {
 	acc, hasAcc := m.store.GetAccountByID(accountID)
 	m.ClearPendingCaptcha(accountID)
+	hadViewer := m.closeRelayViewer(accountID)
 
 	m.mu.Lock()
 	if !keepDesired {
 		delete(m.desiredRun, accountID)
+		delete(m.wantViewer, accountID)
+		m.stoppedUntil[accountID] = time.Now().Add(4 * time.Second)
 	}
+	delete(m.relayPendingAt, accountID)
 	rt, ok := m.runtimes[accountID]
 	var pid int
-	var mode string
 	if ok {
 		pid = rt.PID
-		mode = rt.RunningMode
 		rt.Status = "stopped"
 		rt.Connected = false
 		rt.PID = 0
@@ -377,52 +389,58 @@ func (m *Manager) stopOneInternal(accountID, reason string, keepDesired bool) {
 	}
 	m.mu.Unlock()
 
-	if mode == "headless" {
-		if m.swarm != nil {
-			m.swarm.StopSession(accountID)
-		}
-	} else {
-		if m.hub != nil && m.hub.IsConnected(accountID) {
-			_ = m.hub.SendTo(accountID, socket.ServerCmd{Cmd: "exit"})
-		}
-		if pid > 0 {
-			go func(p int) {
-				time.Sleep(400 * time.Millisecond)
-				if desktop.IsProcessAlive(p) {
-					_ = desktop.KillProcess(p)
-				}
-			}(pid)
-		}
+	if m.swarm != nil {
+		m.swarm.StopSession(accountID)
 	}
 
 	if hasAcc && pid > 0 {
 		m.addLog("INFO", acc.Username, fmt.Sprintf("Đã dừng phiên (%s)", reason))
-		if mode != "headless" {
+		if hadViewer {
 			m.ScheduleAutoArrange()
 		}
 	}
 }
 
 func (m *Manager) handleSwarmExit(accountID, reason string) {
+	low := strings.ToLower(reason)
+	nonRetryable := strings.Contains(low, "fatalauth") || strings.Contains(low, "proxy error") || strings.Contains(low, "targetreached")
+	m.closeRelayViewer(accountID)
+
 	m.mu.Lock()
 	rt, ok := m.runtimes[accountID]
+	if nonRetryable {
+		delete(m.desiredRun, accountID)
+		delete(m.wantViewer, accountID)
+	}
 	wantRelog := m.desiredRun[accountID]
-	if ok && rt.RunningMode == "headless" {
-		rt.Status = "stopped"
+	relogHeadless := !m.wantViewer[accountID]
+	delete(m.relayPendingAt, accountID)
+	if ok {
+		if strings.Contains(low, "fatalauth") || strings.Contains(low, "proxy error") {
+			rt.Status = "error"
+			rt.LastError = reason
+		} else {
+			rt.Status = "stopped"
+		}
 		rt.Connected = false
 		rt.PID = 0
+		rt.HWND = 0
+		rt.RamMB = 0
 	}
 	m.mu.Unlock()
-	if wantRelog && m.store.GetSettings().AutoRelog {
-		go func() {
+	if wantRelog && !nonRetryable && m.store.GetSettings().AutoRelog {
+		go func(hl bool) {
 			time.Sleep(3 * time.Second)
 			m.mu.RLock()
 			stillWant := m.desiredRun[accountID]
+			if stillWant {
+				hl = !m.wantViewer[accountID]
+			}
 			m.mu.RUnlock()
 			if stillWant {
-				_ = m.startOneInternal(accountID, true, true)
+				_ = m.startOneInternal(accountID, hl, true)
 			}
-		}()
+		}(relogHeadless)
 	}
 	m.emitState()
 }
@@ -454,29 +472,24 @@ func (m *Manager) sampleRamAndCheckLag() {
 		headless bool
 		reason   string
 	}
+	swarmAlive := m.swarm != nil && m.swarm.IsAlive()
 	swarmRam := 0
-	if m.swarm != nil && m.swarm.PID() > 0 {
+	if swarmAlive && m.swarm.PID() > 0 {
 		swarmRam = desktop.GetProcessMemoryMB(m.swarm.PID())
 	}
 
 	m.mu.Lock()
-	headlessRunning := 0
+	swarmRunning := 0
 	for _, rt := range m.runtimes {
-		if rt.Status == "running" && rt.RunningMode == "headless" {
-			headlessRunning++
+		if rt.Status == "running" {
+			swarmRunning++
 		}
 	}
 	for id, rt := range m.runtimes {
 		if rt.Status != "running" {
 			continue
 		}
-		if rt.RunningMode == "headless" {
-			if headlessRunning > 0 {
-				rt.RamMB = maxInt(1, swarmRam/headlessRunning)
-			}
-			continue
-		}
-		if rt.PID > 0 && !desktop.IsProcessAlive(rt.PID) {
+		if rt.PID > 0 && !swarmAlive && !desktop.IsProcessAlive(rt.PID) {
 			rt.Status = "stopped"
 			rt.Connected = false
 			rt.PID = 0
@@ -487,19 +500,31 @@ func (m *Manager) sampleRamAndCheckLag() {
 					id       string
 					headless bool
 					reason   string
-				}{id: id, headless: false, reason: "tiến trình tự tắt"})
+				}{id: id, headless: !m.wantViewer[id], reason: "tiến trình Rust tự tắt"})
 			}
 			continue
 		}
-		if rt.PID > 0 {
-			rt.RamMB = desktop.GetProcessMemoryMB(rt.PID)
+		baseRam := 0
+		if swarmRunning > 0 {
+			baseRam = maxInt(1, swarmRam/swarmRunning)
 		}
+		viewerRam := 0
+		if rpid := m.relayPIDs[id]; rpid > 0 {
+			if desktop.IsProcessAlive(rpid) {
+				viewerRam = desktop.GetProcessMemoryMB(rpid)
+			} else {
+				delete(m.relayPIDs, id)
+				delete(m.relayHWNDs, id)
+				rt.HWND = 0
+			}
+		}
+		rt.RamMB = baseRam + viewerRam
 		if cfg.AutoRelog && rt.Connected && rt.LastHeartbeat > 0 && nowMs-rt.LastHeartbeat > lagMs {
 			toRelog = append(toRelog, struct {
 				id       string
 				headless bool
 				reason   string
-			}{id: id, headless: false, reason: fmt.Sprintf("treo quá %ds", cfg.CheckLagSec)})
+			}{id: id, headless: !m.wantViewer[id], reason: fmt.Sprintf("treo quá %ds", cfg.CheckLagSec)})
 		}
 	}
 	m.mu.Unlock()

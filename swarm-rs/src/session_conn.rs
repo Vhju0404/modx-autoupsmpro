@@ -53,12 +53,17 @@ pub fn connect_backoff_duration(streak: u32) -> Duration {
 pub async fn wait_world_warmup(world: &Arc<SharedWorld>, stop_rx: &mut Option<oneshot::Receiver<()>>) -> bool {
     let warm_until = Instant::now() + Duration::from_secs(5);
     while Instant::now() < warm_until {
-        let warm = world
+        let warm_meta = world
             .meta
             .read()
             .map(|m| m.has_data && m.has_map && m.has_skill && m.has_item)
             .unwrap_or(false);
-        if warm {
+        let warm_tiles = world
+            .tile_sets
+            .read()
+            .map(|ts| !ts.sets.is_empty())
+            .unwrap_or(false);
+        if warm_meta && warm_tiles {
             return true;
         }
         if let Some(rx_s) = stop_rx.as_mut() {
@@ -108,6 +113,13 @@ impl ServerEndpoint {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct ViewerControl {
+    pub want_relay: bool,
+    pub privacy_mode: bool,
+    pub force_relog: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct SessionConfig {
     pub account_id: String,
@@ -116,6 +128,7 @@ pub struct SessionConfig {
     pub base_proxy: ProxyConfig,
     pub hub_port: u16,
     pub farm_max_secs: u64,
+    pub privacy_mode: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -175,6 +188,10 @@ impl LiveConn {
         Ok(Self { stream, cipher, decoder, read_tmp })
     }
 
+    pub fn set_keep_visual_cmds(&mut self, keep: bool) {
+        self.decoder.set_keep_visual_cmds(keep);
+    }
+
     pub async fn send(&mut self, pkt: &Packet) -> std::io::Result<()> {
         write_frame(&mut self.stream, &mut self.cipher, pkt.cmd, &pkt.data).await
     }
@@ -221,6 +238,7 @@ pub fn apply_server_cmd(
     st: &mut SessionState,
     now_ms: i64,
     out_pkts: &mut Vec<Packet>,
+    mut viewer: Option<&mut ViewerControl>,
 ) -> bool {
     match cmd {
         HubCommand::ConfigSync(profile) => fsm.apply_profile(profile),
@@ -235,6 +253,34 @@ pub fn apply_server_cmd(
         HubCommand::ResetStats => fsm.reset_stats(st, now_ms),
         HubCommand::CaptureGoback => fsm.capture_goback(st),
         HubCommand::CaptchaAnswer(ans) => fsm.submit_captcha_answer(ans),
+        HubCommand::SetPrivacy(on) => {
+            if let Some(ref mut v) = viewer {
+                v.privacy_mode = on;
+            }
+        }
+        HubCommand::OpenRelay => {
+            if let Some(ref mut v) = viewer {
+                v.want_relay = true;
+            }
+        }
+        HubCommand::EcoMode { mode, fps } => {
+            if !mode.is_empty() {
+                fsm.profile.eco_mode = mode.clone();
+                fsm.profile.black_screen = mode.eq_ignore_ascii_case("blackout");
+            }
+            if let Some(f) = fps {
+                fsm.profile.fps_limit = f.clamp(8, 60);
+            }
+        }
+        HubCommand::ToggleBlackScreen => {
+            fsm.profile.black_screen = !fsm.profile.black_screen;
+        }
+        HubCommand::Relog => {
+            if let Some(ref mut v) = viewer {
+                v.force_relog = true;
+            }
+        }
+        HubCommand::Resize { .. } => {}
         HubCommand::Exit => return true,
     }
     false

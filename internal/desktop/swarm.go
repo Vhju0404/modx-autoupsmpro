@@ -29,6 +29,7 @@ type SwarmStartReq struct {
 	Port            int            `json:"port"`
 	Proxy           string         `json:"proxy,omitempty"`
 	HubPort         int            `json:"hub_port"`
+	PrivacyMode     bool           `json:"privacy_mode"`
 	FarmMapID       int            `json:"farm_map_id"`
 	FarmZoneID      int            `json:"farm_zone_id"`
 	AvoidFarmZones  []int          `json:"avoid_farm_zones,omitempty"`
@@ -133,8 +134,8 @@ func (d *SwarmDaemon) EnsureStarted(gameExePath string) (int, error) {
 	d.resDir = res
 
 	readyCh := make(chan struct{}, 1)
-	go d.readLoop(stdout, readyCh)
-	go func(c *exec.Cmd, myPID int) {
+	go func(c *exec.Cmd, r io.Reader, myPID int) {
+		d.readLoop(r, readyCh)
 		_ = c.Wait()
 		d.mu.Lock()
 		if d.pid == myPID {
@@ -143,7 +144,7 @@ func (d *SwarmDaemon) EnsureStarted(gameExePath string) (int, error) {
 			d.stdin = nil
 		}
 		d.mu.Unlock()
-	}(cmd, d.pid)
+	}(cmd, stdout, d.pid)
 
 	select {
 	case <-readyCh:

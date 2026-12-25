@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -274,5 +275,237 @@ func TestDailyCycleMaintenanceResetAndSpreadZones(t *testing.T) {
 	m2After, _ := st.GetAccountByID(a2.ID)
 	if m2After.FarmMapID != -1 {
 		t.Fatalf("expected a2 FarmMapID=-1 after resetCommon, got %d", m2After.FarmMapID)
+	}
+}
+
+func TestZoneCollisionIgnoresTransitShopMapsAndStopBlocksStaleTelemetry(t *testing.T) {
+	st, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("store.New: %v", err)
+	}
+	cfg := st.GetSettings()
+	cfg.FarmMapID = 10
+	cfg.FarmZoneID = -1
+	cfg.AutoSplitZones = true
+	_, _ = st.SaveSettings(cfg)
+
+	a1, _ := st.UpsertAccount(model.Account{Username: "kame1", Password: "p", Server: "super3", Enabled: true, FarmMapID: 10, FarmZoneID: -1, GobackMapID: -1, GobackZoneID: -1})
+	a2, _ := st.UpsertAccount(model.Account{Username: "kame2", Password: "p", Server: "super3", Enabled: true, FarmMapID: 10, FarmZoneID: -1, GobackMapID: -1, GobackZoneID: -1})
+
+	mgr := New(st, nil)
+	mgr.hub = socket.NewHub(0, socket.Handlers{})
+	mgr.mu.Lock()
+	mgr.runtimes[a1.ID] = &model.AccountRuntime{AccountID: a1.ID, Status: "running", Connected: true, MapID: 5, ZoneID: 2, FSMState: "ShopBag"}
+	mgr.runtimes[a2.ID] = &model.AccountRuntime{AccountID: a2.ID, Status: "running", Connected: true, MapID: 5, ZoneID: 2, FSMState: "NavigateFarm"}
+	mgr.mu.Unlock()
+
+	// Both accs are on Đảo Kamê M5 != target M10 -> MUST NOT record any zone split!
+	mgr.checkZoneCollision(a1.ID)
+	mgr.mu.RLock()
+	splitsOnKame := len(mgr.lastZoneSplitAt)
+	mgr.mu.RUnlock()
+	if splitsOnKame != 0 {
+		t.Fatalf("must NOT split accounts standing on Đảo Kamê M5 (target M10), got %d splits", splitsOnKame)
+	}
+
+	// Once both arrive on target M10 K2 in TrainCombat -> second acc MUST split!
+	mgr.mu.Lock()
+	mgr.runtimes[a1.ID].MapID = 10
+	mgr.runtimes[a1.ID].FSMState = "TrainCombat"
+	mgr.runtimes[a2.ID].MapID = 10
+	mgr.runtimes[a2.ID].FSMState = "TrainCombat"
+	mgr.mu.Unlock()
+	mgr.checkZoneCollision(a1.ID)
+	mgr.mu.RLock()
+	splitsOnTarget := len(mgr.lastZoneSplitAt)
+	mgr.mu.RUnlock()
+	if splitsOnTarget != 1 {
+		t.Fatalf("expected 1 split when colliding on target farm map M10, got %d", splitsOnTarget)
+	}
+
+	// Stopping a1 must block stale telemetry from flipping status back to running!
+	mgr.StopAccount(a1.ID)
+	mgr.handleTelemetry(a1.ID, socket.TelemetryPayload{MapID: 10, ZoneID: 2, Power: 1000})
+	mgr.mu.RLock()
+	stAfter := mgr.runtimes[a1.ID].Status
+	mgr.mu.RUnlock()
+	if stAfter != "stopped" {
+		t.Fatalf("stale telemetry after StopAccount must not revive status, got %q", stAfter)
+	}
+}
+
+func TestZeroDisconnectSwitchModeAndRelayDetached(t *testing.T) {
+	st, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("store.New: %v", err)
+	}
+	a1, _ := st.UpsertAccount(model.Account{Username: "u_soi", Password: "p", Server: "super3", Enabled: true})
+	mgr := New(st, nil)
+	mgr.hub = socket.NewHub(0, socket.Handlers{})
+
+	if err := mgr.OpenRelayViewer(a1.ID); err == nil {
+		t.Fatalf("expected error when account is not running")
+	}
+
+	// 1. Account running in visible mode (Unified Swarm Master) -> SwitchAccountMode(true) switches to headless with 0ms disconnect & 0 relogs!
+	mgr.mu.Lock()
+	mgr.desiredRun[a1.ID] = true
+	mgr.wantViewer[a1.ID] = true
+	mgr.runtimes[a1.ID] = &model.AccountRuntime{AccountID: a1.ID, Status: "running", RunningMode: "visible", MapID: 82, ZoneID: 7, PID: 99999}
+	mgr.mu.Unlock()
+
+	if err := mgr.SwitchAccountMode(a1.ID, true); err != nil {
+		t.Fatalf("SwitchAccountMode(visible->headless) failed: %v", err)
+	}
+	mgr.mu.RLock()
+	rt1 := *mgr.runtimes[a1.ID]
+	wantV1 := mgr.wantViewer[a1.ID]
+	mgr.mu.RUnlock()
+	if rt1.Status != "running" || rt1.RunningMode != "headless" || rt1.Stats.Relogs != 0 || wantV1 {
+		t.Fatalf("visible->headless must keep running with 0 relogs: status=%q mode=%q relogs=%d wantV=%v", rt1.Status, rt1.RunningMode, rt1.Stats.Relogs, wantV1)
+	}
+
+	// 2. SwitchAccountMode(false) while still pre-world (MapID=-1) arms wantViewer=true without error or relog
+	mgr.mu.Lock()
+	mgr.runtimes[a1.ID].MapID = -1
+	mgr.mu.Unlock()
+	if err := mgr.SwitchAccountMode(a1.ID, false); err != nil {
+		t.Fatalf("SwitchAccountMode(headless->visible pre-world) must arm viewer without error: %v", err)
+	}
+	mgr.mu.RLock()
+	if !mgr.wantViewer[a1.ID] || mgr.runtimes[a1.ID].RunningMode != "visible" || mgr.runtimes[a1.ID].Status != "running" {
+		mgr.mu.RUnlock()
+		t.Fatalf("expected wantViewer=true, RunningMode=visible, Status=running")
+	}
+	mgr.mu.RUnlock()
+
+	// 3. Once in-world (MapID=82) but Hub disconnected -> OpenRelayViewer reports hub not connected without killing session
+	mgr.mu.Lock()
+	mgr.runtimes[a1.ID].MapID = 82
+	mgr.mu.Unlock()
+	if err := mgr.SwitchAccountMode(a1.ID, false); err == nil {
+		t.Fatalf("expected OpenRelayViewer to report hub not connected when in-world without Hub")
+	}
+	mgr.mu.RLock()
+	stillRunning := mgr.runtimes[a1.ID].Status == "running" && mgr.runtimes[a1.ID].Stats.Relogs == 0
+	mgr.mu.RUnlock()
+	if !stillRunning {
+		t.Fatalf("SwitchAccountMode(false) must NEVER kill running session")
+	}
+
+	// 4. User closes viewer window (X) -> swarm sends relay_detached -> flips cleanly to headless with 0 disconnect!
+	mgr.handleRelayDetached(a1.ID)
+	mgr.mu.RLock()
+	rt4 := *mgr.runtimes[a1.ID]
+	wantV4 := mgr.wantViewer[a1.ID]
+	mgr.mu.RUnlock()
+	if rt4.Status != "running" || rt4.RunningMode != "headless" || wantV4 || rt4.Stats.Relogs != 0 {
+		t.Fatalf("relay_detached must transition cleanly to headless running: %+v wantV=%v", rt4, wantV4)
+	}
+}
+
+func TestDetailedCombatStatsTelemetryRoundTripAndDeepCopy(t *testing.T) {
+	st, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("store.New: %v", err)
+	}
+	acc, err := st.UpsertAccount(model.Account{
+		Username: "combat_metrics_user",
+		Password: "pw",
+		Server:   "super3",
+		Enabled:  true,
+	})
+	if err != nil {
+		t.Fatalf("UpsertAccount: %v", err)
+	}
+	mgr := New(st, nil)
+
+	// Wire JSON matching Rust swarm-rs TelemetryBody + TrainStatsWire 1-to-1
+	raw := `{
+		"char_id": 12345,
+		"char_name": "dilec353",
+		"gender": 0,
+		"map_id": 27,
+		"map_name": "Rừng Bamboo",
+		"zone_id": 19,
+		"hp": 56000,
+		"hp_full": 56000,
+		"mp": 28200,
+		"mp_full": 50000,
+		"power": 3011881399,
+		"gold": 70500,
+		"gems": 332,
+		"luong": 26,
+		"luong_khoa": 306,
+		"stats": {
+			"elapsed_sec": 146,
+			"gained_power": 7399,
+			"power_per_hour": 182441,
+			"gained_potential": 7399,
+			"potential_per_hour": 182441,
+			"gained_gold": 62,
+			"gold_per_hour": 1528,
+			"mobs_killed": 104,
+			"mobs_per_min": 42.7,
+			"mobs_per_hour": 2564,
+			"effective_cd_ms": 600,
+			"pace_mode": "auto",
+			"items_picked": 30,
+			"shots_sent": 238,
+			"shots_per_min": 97.8,
+			"mob_touches": 108,
+			"touches_per_min": 44.4,
+			"mob_lasthits": 106,
+			"lasthits_per_min": 43.6,
+			"pet_touches": 15,
+			"pet_touches_per_min": 6.2,
+			"pet_lasthits": 2,
+			"pet_lasthits_per_min": 0.8,
+			"hits_per_mob": 1.9,
+			"shots_per_mob": 2.2,
+			"one_shot_kills": 14,
+			"one_shot_pct": 13.2,
+			"hit_not_dead_pct": 39.3,
+			"miss_pct": 4.2,
+			"corpse_shot_pct": 11.3,
+			"unack_pct": 0.8,
+			"recent_5m_mobs_per_min": 42.5,
+			"recent_5m_shots_per_min": 98.2,
+			"recent_5m_ack_pct": 85.0,
+			"mob_breakdown": [
+				{"template_id": 7, "name": "Heo rừng", "touches": 75, "lasthits": 73, "hits_per_mob": 1.8},
+				{"template_id": 9, "name": "Thằn lằn mẹ", "touches": 33, "lasthits": 33, "hits_per_mob": 2.0}
+			]
+		}
+	}`
+	var p socket.TelemetryPayload
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		t.Fatalf("json.Unmarshal TelemetryPayload: %v", err)
+	}
+	mgr.handleTelemetry(acc.ID, p)
+
+	snap := mgr.Snapshot()
+	if len(snap.Accounts) != 1 {
+		t.Fatalf("expected 1 account row, got %d", len(snap.Accounts))
+	}
+	rt := snap.Accounts[0].Runtime
+	if rt.Luong != 26 || rt.LuongKhoa != 306 {
+		t.Fatalf("expected luong=26 luong_khoa=306, got %d / %d", rt.Luong, rt.LuongKhoa)
+	}
+	if rt.Stats.MobTouches != 108 || rt.Stats.MobLasthits != 106 || rt.Stats.OneShotKills != 14 || rt.Stats.ItemsPicked != 30 {
+		t.Fatalf("unexpected detailed stats: %+v", rt.Stats)
+	}
+	if rt.Stats.Recent5mAckPct != 85.0 || rt.Stats.CorpseShotPct != 11.3 || rt.Stats.UnackPct != 0.8 {
+		t.Fatalf("unexpected percentages/5m window: %+v", rt.Stats)
+	}
+	if len(rt.Stats.MobBreakdown) != 2 || rt.Stats.MobBreakdown[0].Name != "Heo rừng" || rt.Stats.MobBreakdown[0].Lasthits != 73 {
+		t.Fatalf("unexpected mob_breakdown: %+v", rt.Stats.MobBreakdown)
+	}
+
+	// Verify Snapshot() deep-copied MobBreakdown slice (mutating snapshot must not mutate manager state)
+	snap.Accounts[0].Runtime.Stats.MobBreakdown[0].Name = "MUTATED"
+	snap2 := mgr.Snapshot()
+	if snap2.Accounts[0].Runtime.Stats.MobBreakdown[0].Name != "Heo rừng" {
+		t.Fatalf("MobBreakdown was not deep-copied in Snapshot()")
 	}
 }

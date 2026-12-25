@@ -35,7 +35,7 @@ window.MODALS = {
           <div class="form-field"><label>Chế độ chạy</label>
             <select id="mAccRunMode">
               <option value="" ${acc.run_mode === "" ? "selected" : ""}>Theo mặc định chung</option>
-              <option value="visible" ${acc.run_mode === "visible" ? "selected" : ""}>👁 Mở tab game (.NET)</option>
+              <option value="visible" ${acc.run_mode === "visible" ? "selected" : ""}>👁 Mở tab game (Pure Rust)</option>
               <option value="headless" ${acc.run_mode === "headless" ? "selected" : ""}>👻 Chạy ẩn Rust IOCP</option>
             </select>
           </div>
