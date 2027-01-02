@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	AppVersion             = "v2.6.3"
+	AppVersion             = "v2.6.4"
 	updaterPortalBootstrap = "https://antibug.online/api/bootstrap"
 	updaterGithubReleases  = "https://api.github.com/repos/Vhju0404/modx-autoupsmpro/releases?per_page=15"
 	updaterBrowserUA       = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"

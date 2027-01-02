@@ -39,7 +39,7 @@ fn main() {
 
     let manifest_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="2.6.3.0" processorArchitecture="amd64" name="ModX.HTeam.AutoUpSMPro.Updater" type="win32"/>
+  <assemblyIdentity version="2.6.4.0" processorArchitecture="amd64" name="ModX.HTeam.AutoUpSMPro.Updater" type="win32"/>
   <description>MOD X - H TEAM Tool Up Vang &amp; Up SM Pro Updater</description>
   <dependency>
     <dependentAssembly>

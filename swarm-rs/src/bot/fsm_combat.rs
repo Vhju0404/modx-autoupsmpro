@@ -16,6 +16,7 @@ pub const FLY_BESIDE_PX: i16 = 20;
 pub const FLY_MELEE_RANGE_Y: i16 = 20;
 pub const HOVER_KEEP_MS: i64 = 2500;
 pub const HOVER_KEEP_PX: i16 = 4;
+pub const MOB_BLACKLIST_MS: i64 = 3_500;
 
 #[derive(Default, Clone, Copy)]
 pub struct AirHoverState {
@@ -208,6 +209,9 @@ impl BotFsm {
             return;
         }
         self.wait_mob_since_ms = 0;
+        for mid in st.respawned_mob_ids.drain(..) {
+            self.mob_blacklist.remove(&mid);
+        }
         self.mob_blacklist.retain(|_, &mut exp| exp > now_ms);
 
         let skill = pick_attack_skill(st, &self.profile, world, &self.pacer, now_ms);
@@ -267,8 +271,8 @@ impl BotFsm {
                     && (dist_anchor_x > rx || dist_anchor_y > eff_ry)));
         let tdlt_stand_still = tdlt_stand_still_cfg && !release_stand_still;
         if same_mob && self.same_mob_miss_count >= 3 {
-            // Quái trượt 3 phát liên tiếp không có ACK -> tạm né 10s, KHÔNG xóa bộ học AIMD!
-            self.mob_blacklist.insert(primary.mob_id, now_ms + 10_000);
+            // Quái trượt 3 phát liên tiếp không có ACK -> tạm né 3.5s (tự mở sớm nếu hồi sinh), KHÔNG xóa bộ học AIMD!
+            self.mob_blacklist.insert(primary.mob_id, now_ms + MOB_BLACKLIST_MS);
             self.consecutive_zero_hit_mobs = self.consecutive_zero_hit_mobs.saturating_add(1);
             self.same_mob_miss_count = 0;
             self.last_target_mob_id = None;
@@ -297,7 +301,7 @@ impl BotFsm {
                 let map_w = st.map_grid.as_ref().map(|g| g.pxw()).unwrap_or(2000);
                 let stand_x = if is_fly && force_snap_center {
                     compute_flying_stand_x(st.cx, target_x, map_w, true)
-                } else if tdlt_blink || release_stand_still || is_fly {
+                } else if tdlt_blink || release_stand_still || is_fly || st.has_other_rival_unit() {
                     target_x
                 } else {
                     compute_cluster_stand_x(primary, &mob_refs, rx)

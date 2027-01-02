@@ -61,18 +61,38 @@ fn mob_kind_filter_distinguishes_fly_and_ground() {
 }
 
 #[test]
-fn pick_best_mob_prefers_in_range_then_densest_cluster_for_tdlt() {
+fn pick_best_mob_prefers_in_range_then_nearest_alive_without_skipping_close_mob() {
     let mut st = SessionState::default();
     st.cx = 100;
     st.cy = 360;
-    let m_far_solo = MobState { mob_id: 1, template_id: 1, hp: 1000, max_hp: 1000, x: 400, y: 360, x_first: 400, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
-    let m_cluster_a = MobState { mob_id: 2, template_id: 1, hp: 1000, max_hp: 1000, x: 900, y: 360, x_first: 900, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
-    let m_cluster_b = MobState { mob_id: 3, template_id: 1, hp: 1000, max_hp: 1000, x: 940, y: 360, x_first: 940, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
-    let m_cluster_c = MobState { mob_id: 4, template_id: 1, hp: 1000, max_hp: 1000, x: 980, y: 360, x_first: 980, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
+    // Case 1: Solo TĐLT Blink with two distant options at similar range -> picks denser cluster
+    let m_far_solo = MobState { mob_id: 1, template_id: 1, hp: 1000, max_hp: 1000, x: 420, y: 360, x_first: 420, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
+    let m_cluster_a = MobState { mob_id: 2, template_id: 1, hp: 1000, max_hp: 1000, x: 520, y: 360, x_first: 520, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
+    let m_cluster_b = MobState { mob_id: 3, template_id: 1, hp: 1000, max_hp: 1000, x: 550, y: 360, x_first: 550, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
+    let m_cluster_c = MobState { mob_id: 4, template_id: 1, hp: 1000, max_hp: 1000, x: 580, y: 360, x_first: 580, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
     let list = [&m_far_solo, &m_cluster_a, &m_cluster_b, &m_cluster_c];
     let picked = pick_best_mob(&st, &list, 140, 100, true).unwrap();
-    assert!(matches!(picked.mob_id, 2 | 3 | 4));
+    assert!(matches!(picked.mob_id, 2 | 3 | 4), "solo TDLT picks nearby denser cluster");
 
+    // Case 2: Up Chay (non-TĐLT) MUST pick nearest alive mob (x=420) instead of running past to x=520 cluster
+    let picked_chay = pick_best_mob(&st, &list, 140, 100, false).unwrap();
+    assert_eq!(picked_chay.mob_id, 1, "Up Chay must hit nearest alive mob without skipping");
+
+    // Case 3: Close alive mob at x=200 (100px away) must NEVER be skipped even in solo TĐLT for a far cluster at x=520
+    let m_close = MobState { mob_id: 6, template_id: 1, hp: 1000, max_hp: 1000, x: 200, y: 360, x_first: 200, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
+    let list_close = [&m_close, &m_cluster_a, &m_cluster_b, &m_cluster_c];
+    let picked_close = pick_best_mob(&st, &list_close, 60, 60, true).unwrap();
+    assert_eq!(picked_close.mob_id, 6, "must never skip close alive mob for distant cluster");
+
+    // Case 4: With a rival player in zone, even TĐLT Blink strictly prioritizes nearest alive mob to block KS
+    st.char_id = 1;
+    st.others.push(crate::state::OtherCharState {
+        char_id: 2, clan_id: -1, name: "Rival".into(), gender: 0, type_pk: 0, hp: 1000, max_hp: 1000, x: 300, y: 360, is_die: false,
+    });
+    let picked_rival = pick_best_mob(&st, &list, 140, 100, true).unwrap();
+    assert_eq!(picked_rival.mob_id, 1, "with rival in zone, must claim nearest alive mob first");
+
+    // Case 5: In-range alive mob always wins immediately (0 movement)
     let m_near = MobState { mob_id: 5, template_id: 1, hp: 500, max_hp: 1000, x: 150, y: 360, x_first: 150, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
     let list2 = [&m_far_solo, &m_cluster_a, &m_cluster_b, &m_cluster_c, &m_near];
     let picked2 = pick_best_mob(&st, &list2, 140, 100, true).unwrap();

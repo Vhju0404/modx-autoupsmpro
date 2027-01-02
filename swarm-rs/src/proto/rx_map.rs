@@ -33,6 +33,7 @@ pub fn handle_map_info(
     st.items.clear();
     st.mobs.clear();
     st.recent_attacked_mobs.clear();
+    st.respawned_mob_ids.clear();
     st.npcs.clear();
     st.waypoints.clear();
 
@@ -512,6 +513,9 @@ pub fn handle_mob_packet(
                 m.max_hp = hp;
                 m.status = 5;
                 m.is_die = false;
+                if st.respawned_mob_ids.len() < 64 && !st.respawned_mob_ids.contains(&m.mob_id) {
+                    st.respawned_mob_ids.push(m.mob_id);
+                }
                 st.analytics.on_mob_respawn(m.mob_id);
             }
         }

@@ -2,8 +2,8 @@
 setlocal
 cd /d "%~dp0"
 
-set "STAGE=release\ModX_HTeam_AutoUpSMPro_v263_Win2012_PureRust"
-set "ZIP=release\ModX_HTeam_AutoUpSMPro_v263_Win2012_PureRust.zip"
+set "STAGE=release\ModX_HTeam_AutoUpSMPro_v264_Win2012_PureRust"
+set "ZIP=release\ModX_HTeam_AutoUpSMPro_v264_Win2012_PureRust.zip"
 
 if exist "%STAGE%" rmdir /s /q "%STAGE%"
 if exist "%ZIP%" del /f /q "%ZIP%"

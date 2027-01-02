@@ -27,7 +27,7 @@
   function openUpdateModal(info) {
     const hasUpd = Boolean(info && info.has_update);
     const canAuto = Boolean(info && info.has_updater_exe);
-    const curVer = (info && info.current_version) || "v2.6.3";
+    const curVer = (info && info.current_version) || "v2.6.4";
     const latest = (info && info.latest_tag) || curVer;
     const sz = info && info.size_mb ? ` · ${FMT.esc(info.size_mb)}` : "";
     const noteHtml = info && info.notes

@@ -375,7 +375,20 @@ pub fn pick_best_mob<'a>(
         return in_range;
     }
 
-    // Pha 2: Hết quái trong tầm -> ưu tiên dứt điểm quái 1HP/mất máu, rồi quét mượt theo cụm gần nhất
+    // Pha 2: Hết quái trong tầm -> ưu tiên dứt điểm quái 1HP/mất máu và ăn thẳng quái sống gần nhất,
+    // tuyệt đối không chạy vượt qua con sống sát nách để đuổi cụm xa (tránh hở khu bị đối thủ KS!).
+    let has_rival = st.has_other_rival_unit();
+    let has_close_alive = mobs.iter().any(|m| {
+        let (mx, my) = mob_anchor(m);
+        (st.cx - mx).abs() + (st.cy - my).abs() <= 220
+    });
+    let cluster_w: i64 = if !tdlt_instant_blink || has_rival {
+        20
+    } else if has_close_alive {
+        60
+    } else {
+        140
+    };
     mobs.iter().copied().max_by_key(|m| {
         let (mx, my) = mob_anchor(m);
         let dist = (st.cx - mx).abs() as i64 + (st.cy - my).abs() as i64;
@@ -387,11 +400,7 @@ pub fn pick_best_mob<'a>(
         } else {
             0
         };
-        if tdlt_instant_blink {
-            cluster * 320 + hp_bonus - dist
-        } else {
-            cluster * 90 + hp_bonus - dist
-        }
+        cluster * cluster_w + hp_bonus - dist
     })
 }
 

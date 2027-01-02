@@ -527,3 +527,39 @@ fn non_tdlt_separates_move_select_skill_and_trips_zero_hit_circuit_breaker() {
     assert!(tripped, "3 consecutive zero-hit mobs MUST trip CombatBackoff circuit breaker");
     assert!(fsm.pacer.dynamic_floor_ms > crate::bot::tuner::INITIAL_SERVER_FLOOR_MS, "breaker must raise dynamic floor");
 }
+
+#[test]
+fn respawn_clears_mob_blacklist_immediately_and_ttl_is_3500ms() {
+    assert_eq!(combat_step::MOB_BLACKLIST_MS, 3_500);
+    let (world, graph) = seed_combat_world();
+    let mut st = SessionState::default();
+    st.phase = ScreenPhase::InWorld;
+    st.char_name = "TestHero".into();
+    st.map_id = 10;
+    st.zone_id = 2;
+    st.cx = 300;
+    st.cy = 336;
+    st.hp = 5000;
+    st.hp_max = 5000;
+    st.mp = 5000;
+    st.mp_max = 5000;
+    st.skill_ids = vec![1];
+    st.selected_skill_tpl = 0;
+    st.mobs.push(MobState { mob_id: 1, template_id: 1, hp: 1000, max_hp: 1000, x: 310, y: 336, x_first: 310, y_first: 336, status: 5, level_boss: 0, is_boss: false, is_die: false });
+    st.mobs.push(MobState { mob_id: 2, template_id: 1, hp: 1000, max_hp: 1000, x: 700, y: 336, x_first: 700, y_first: 336, status: 5, level_boss: 0, is_boss: false, is_die: false });
+
+    let mut prof = TrainProfile::default();
+    prof.farm_map_id = 10;
+    prof.farm_zone_id = 2;
+    prof.lock_zone = true;
+    prof.train_mode = "chay".into();
+    let mut fsm = BotFsm::new(prof);
+    fsm.mob_blacklist.insert(1, 10_000);
+    // Simulate cmd=-13 MOB_LIVE respawn on mob 1 -> must immediately unban mob 1 and attack it instead of running to mob 2 at x=700!
+    st.respawned_mob_ids.push(1);
+
+    let mut out = Vec::new();
+    fsm.tick(&mut st, &world, &graph, 5_000, &mut out);
+    assert!(!fsm.mob_blacklist.contains_key(&1), "respawned mob must be removed from blacklist at 0ms");
+    assert_eq!(st.last_attack_mob_ids, vec![1], "must immediately target respawned nearby mob 1");
+}

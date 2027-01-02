@@ -1,11 +1,11 @@
-# Hướng Dẫn Sử Dụng Nhanh — Tool Up Vàng & Up Sức Mạnh Pro v2.6.3 (Pure Rust 30 FPS · 0ms Ẩn⇄Hiện · Có `update.exe`)
+# Hướng Dẫn Sử Dụng Nhanh — Tool Up Vàng & Up Sức Mạnh Pro v2.6.4 (Pure Rust 30 FPS · 0ms Ẩn⇄Hiện · Có `update.exe`)
 
 ## 1. Giải Nén, Khởi Chạy & Cập Nhật 1 Chạm (Hỗ Trợ Win Server 2012 R2 / Win 10 / Win 11 — 0 .NET)
-1. Chuột phải vào file `ModX_HTeam_AutoUpSMPro_v263_Win2012_PureRust.zip` → chọn **Extract All (Giải nén)** ra thư mục riêng (vd `C:\ModX_UpVangUpSM\`) — không chạy trực tiếp trong WinRAR.
+1. Chuột phải vào file `ModX_HTeam_AutoUpSMPro_v264_Win2012_PureRust.zip` → chọn **Extract All (Giải nén)** ra thư mục riêng (vd `C:\ModX_UpVangUpSM\`) — không chạy trực tiếp trong WinRAR.
 2. Mở `ModX_HTeam_AutoUpSMPro.exe` (không cần cài .NET Runtime — chạy thẳng VPS Windows Server 2012 / 2012 R2 tới Win 11).
 3. Web QLTK sẽ tự mở tại `http://127.0.0.1:20309` (trên VPS Win 2012 nên mở bằng Chrome/Edge/Firefox; thu gọn xuống khay hệ thống khi đóng tab trình duyệt, dàn acc vẫn treo bình thường).
 4. **Cập nhật phiên bản mới (`update.exe`):** bấm nút **⬆ Cập nhật** ngay trên thanh công cụ Web QLTK (hoặc bấm đúp `update.exe` trong thư mục tool) để tự tải bản mới nhất, cập nhật cả QLTK + client Rust và **giữ nguyên 100% thư mục `data/`** (không mất danh sách tài khoản, proxy, cài đặt).
-5. **Nâng cấp v2.6.3:** Vá triệt để lỗi đánh thường (**Up Chay không TĐLT**): gửi đúng 1 mục tiêu `cmd 54`, tách nhịp di chuyển (`96px/160ms`) và đổi chiêu khỏi đòn đánh, nâng sàn hồi chiêu AIMD (`415–560ms` + 16-slot FIFO + khóa tường 60s), bổ sung cầu dao chống vòng lặp bay không đánh gây khóa 30p/60p và Fresh DNS UDP:53 (`1.1.1.1`/`8.8.8.8`) chống kẹt đổi IP server TeaMobi.
+5. **Nâng cấp v2.6.4:** Tối ưu thuật toán bám quái sống gần nhất chống bỏ mồi khi có người vào khu KS (Up Chay & khi có đối thủ đánh thẳng quái sống gần nhất không chạy vượt mặt; rút thời gian né quái trượt từ `10s → 3.5s` và tự gỡ khóa `0ms` ngay khi quái hồi sinh `cmd=-13`); giữ trọn bản vá Up Chay không TĐLT (`1 mobId`, tách di chuyển `96px/160ms` & đổi chiêu, sàn AIMD `415–560ms`, cầu dao chống khóa 30p/60p) và Fresh DNS UDP:53.
 
 ## 2. Thêm Tài Khoản, Rải Map Nhanh & Chuyển Nóng Hiện ⇄ Ẩn Tab
 - Tab **Tài Khoản** → bấm **+ Thêm Acc** hoặc **📥 Nhập Nhiều** (`user|pass|sv1` hoặc `user|pass|sv1|khu|mapId`, hỗ trợ đủ 21 server TeaMobi + nút **🌐 Server** thêm server riêng).
