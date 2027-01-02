@@ -41,11 +41,13 @@ func (a *App) HTTPHandler() http.Handler {
 	mux.HandleFunc("/api/flashproxy/rotate", a.handleFlashProxyRotate)
 	mux.HandleFunc("/api/flashproxy/rotate-all", a.handleFlashProxyRotateAll)
 
-	// Captcha, Telegram & Lệnh nóng điều khiển live
+	// Captcha, Telegram, Cập nhật tự động & Lệnh nóng điều khiển live
 	mux.HandleFunc("/api/captcha/test", a.handleCaptchaTest)
 	mux.HandleFunc("/api/captcha/manual", a.handleCaptchaManual)
 	mux.HandleFunc("/api/telegram/test", a.handleTelegramTest)
 	mux.HandleFunc("/api/action", a.handleHotAction)
+	mux.HandleFunc("/api/update/check", a.handleUpdateCheck)
+	mux.HandleFunc("/api/update/apply", a.handleUpdateApply)
 
 	// Tài nguyên Web QLTK nhúng sẵn
 	sub, err := fs.Sub(embeddedFrontend, "frontend")
@@ -70,7 +72,7 @@ func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"ok":          true,
 		"app":         "MOD X · H TEAM — Auto Up SM & Vàng Pro",
-		"version":     "2.6.2-beta",
+		"version":     AppVersion,
 		"web_port":    a.WebPort(),
 		"socket_port": a.Store.GetSettings().SocketPort,
 		"time":        model.NowUnixMs(),

@@ -32,6 +32,7 @@ pub fn handle_map_info(
     st.analytics.clear_map_life();
     st.items.clear();
     st.mobs.clear();
+    st.recent_attacked_mobs.clear();
     st.npcs.clear();
     st.waypoints.clear();
 
@@ -404,13 +405,20 @@ pub fn handle_mob_packet(
                 if cmd == -9 && dmg > 1 && hp == 1 {
                     st.analytics.note_mob_dropped_to_1hp(mid, now_ms);
                 }
-                let ours = st.last_attack_sent_ms > 0
-                    && now_ms - st.last_attack_sent_ms <= 800
-                    && (st.last_attack_mob_ids.contains(&mid)
-                        || (st.last_attack_mob_ids.is_empty() && st.count_other_players() == 0));
+                let recent_mob = st
+                    .recent_attacked_mobs
+                    .get(&mid)
+                    .map(|&t| now_ms - t <= 1_200)
+                    .unwrap_or(false);
+                let ours = recent_mob
+                    || (st.last_attack_sent_ms > 0
+                        && now_ms - st.last_attack_sent_ms <= 1_200
+                        && (st.last_attack_mob_ids.contains(&mid)
+                            || (st.last_attack_mob_ids.is_empty() && st.count_other_players() == 0)));
                 let pet_hit = !ours && st.analytics.is_recent_pet_target(mid, now_ms);
                 if ours {
                     st.last_hit_confirm_ms = now_ms;
+                    st.hit_confirm_count = st.hit_confirm_count.saturating_add(1);
                 }
                 if cmd == 45 {
                     st.analytics.on_mob_miss(ours);
@@ -434,15 +442,22 @@ pub fn handle_mob_packet(
                 (0, 0, idx as u8, -1, 0, 0, false)
             };
             if was_alive {
-                let ours = st.last_attack_sent_ms > 0
-                    && now_ms - st.last_attack_sent_ms <= 800
-                    && (st.last_attack_mob_ids.contains(&mob_id)
-                        || (st.last_attack_mob_ids.is_empty()
-                            && (st.count_other_players() == 0
-                                || ((mx - st.cx).abs() <= 240 && (my - st.cy).abs() <= 180))));
+                let recent_mob = st
+                    .recent_attacked_mobs
+                    .get(&mob_id)
+                    .map(|&t| now_ms - t <= 1_200)
+                    .unwrap_or(false);
+                let ours = recent_mob
+                    || (st.last_attack_sent_ms > 0
+                        && now_ms - st.last_attack_sent_ms <= 1_200
+                        && (st.last_attack_mob_ids.contains(&mob_id)
+                            || (st.last_attack_mob_ids.is_empty()
+                                && (st.count_other_players() == 0
+                                    || ((mx - st.cx).abs() <= 240 && (my - st.cy).abs() <= 180)))));
                 let pet_kill = !ours && st.analytics.is_recent_pet_target(mob_id, now_ms);
                 if ours {
                     st.last_hit_confirm_ms = now_ms;
+                    st.hit_confirm_count = st.hit_confirm_count.saturating_add(1);
                 }
                 let tname = world.mob_name(tpl_id);
                 if st.analytics.on_mob_die(mob_id, tpl_id, &tname, prev_hp, max_hp, ours, pet_kill, now_ms) {
@@ -549,15 +564,22 @@ pub fn handle_mob_change_drop(
         (0, 0, idx as u8, -1, 0, 0, false)
     };
     if was_alive {
-        let ours = st.last_attack_sent_ms > 0
-            && now_ms - st.last_attack_sent_ms <= 800
-            && (st.last_attack_mob_ids.contains(&mob_id)
-                || (st.last_attack_mob_ids.is_empty()
-                    && (st.count_other_players() == 0
-                        || ((mx - st.cx).abs() <= 240 && (my - st.cy).abs() <= 180))));
+        let recent_mob = st
+            .recent_attacked_mobs
+            .get(&mob_id)
+            .map(|&t| now_ms - t <= 1_200)
+            .unwrap_or(false);
+        let ours = recent_mob
+            || (st.last_attack_sent_ms > 0
+                && now_ms - st.last_attack_sent_ms <= 1_200
+                && (st.last_attack_mob_ids.contains(&mob_id)
+                    || (st.last_attack_mob_ids.is_empty()
+                        && (st.count_other_players() == 0
+                            || ((mx - st.cx).abs() <= 240 && (my - st.cy).abs() <= 180)))));
         let pet_kill = !ours && st.analytics.is_recent_pet_target(mob_id, now_ms);
         if ours {
             st.last_hit_confirm_ms = now_ms;
+            st.hit_confirm_count = st.hit_confirm_count.saturating_add(1);
         }
         let tname = world.mob_name(tpl_id);
         if st.analytics.on_mob_die(mob_id, tpl_id, &tname, prev_hp, max_hp, ours, pet_kill, now_ms) {

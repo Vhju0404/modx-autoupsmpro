@@ -152,14 +152,23 @@ impl LiveConn {
         server: &ServerEndpoint,
         info_blob: &[u8],
     ) -> std::io::Result<Self> {
-        let mut stream = connect_tcp(proxy, &server.host, server.port, Duration::from_secs(14)).await?;
+        let mut stream = match connect_tcp(proxy, &server.host, server.port, Duration::from_secs(14)).await {
+            Ok(s) => s,
+            Err(e) => {
+                crate::fresh_dns::invalidate_dns_cache(&server.host);
+                return Err(e);
+            }
+        };
         let _ = stream.set_nodelay(true);
         let mut cipher = NroCipher::default();
         let mut decoder = FrameDecoder::new();
         let mut read_tmp = [0u8; 2048];
 
         let key_req = tx::get_session_key();
-        write_frame(&mut stream, &mut cipher, key_req.cmd, &key_req.data).await?;
+        if let Err(e) = write_frame(&mut stream, &mut cipher, key_req.cmd, &key_req.data).await {
+            crate::fresh_dns::invalidate_dns_cache(&server.host);
+            return Err(e);
+        }
 
         let deadline = Instant::now() + Duration::from_secs(12);
         let key_pkt = loop {
@@ -168,12 +177,22 @@ impl LiveConn {
             }
             let rem = deadline.saturating_duration_since(Instant::now());
             if rem.is_zero() {
+                crate::fresh_dns::invalidate_dns_cache(&server.host);
                 return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "key exchange timeout"));
             }
-            let n = timeout(rem, stream.read(&mut read_tmp))
-                .await
-                .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "key exchange timeout"))??;
+            let n = match timeout(rem, stream.read(&mut read_tmp)).await {
+                Ok(Ok(n)) => n,
+                Ok(Err(e)) => {
+                    crate::fresh_dns::invalidate_dns_cache(&server.host);
+                    return Err(e);
+                }
+                Err(_) => {
+                    crate::fresh_dns::invalidate_dns_cache(&server.host);
+                    return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "key exchange timeout"));
+                }
+            };
             if n == 0 {
+                crate::fresh_dns::invalidate_dns_cache(&server.host);
                 return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "eof before key"));
             }
             decoder.push(&read_tmp[..n]);

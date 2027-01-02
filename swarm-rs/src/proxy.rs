@@ -1,77 +1,25 @@
 use rand::Rng;
-use std::collections::HashMap;
 use std::fmt;
 use std::io;
-use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{OnceLock, RwLock};
-use std::time::{Duration, Instant};
+use std::net::Ipv4Addr;
+use std::sync::OnceLock;
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{lookup_host, TcpStream};
-use tokio::sync::{Mutex as AsyncMutex, Semaphore};
+use tokio::net::TcpStream;
+use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
-const DNS_CACHE_TTL: Duration = Duration::from_secs(60);
+pub use crate::fresh_dns::{
+    apply_tcp_keepalive, cached_dns_entry_count, invalidate_dns_cache, resolve_cached,
+    resolve_target_for_proxy_async,
+};
+
 const MAX_CONCURRENT_DIALS: usize = 36;
 
-static DNS_CACHE: OnceLock<RwLock<HashMap<(String, u16), (Vec<SocketAddr>, Instant)>>> = OnceLock::new();
-static DNS_RESOLVE_LOCK: OnceLock<AsyncMutex<()>> = OnceLock::new();
-static DNS_RR: AtomicUsize = AtomicUsize::new(0);
 static DIAL_SEM: OnceLock<Semaphore> = OnceLock::new();
-
-fn dns_cache() -> &'static RwLock<HashMap<(String, u16), (Vec<SocketAddr>, Instant)>> {
-    DNS_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
-}
 
 fn dial_semaphore() -> &'static Semaphore {
     DIAL_SEM.get_or_init(|| Semaphore::new(MAX_CONCURRENT_DIALS))
-}
-
-/// Resolve `(host, port)` via 60s singleflight cache so 1,000 sessions emit ~1 DNS query/min
-/// instead of spawning hundreds of blocking `getaddrinfo` threads and choking home router DNS.
-pub async fn resolve_cached(host: &str, port: u16) -> io::Result<SocketAddr> {
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        return Ok(SocketAddr::new(ip, port));
-    }
-    let key = (host.to_ascii_lowercase(), port);
-    if let Ok(guard) = dns_cache().read() {
-        if let Some((addrs, ts)) = guard.get(&key) {
-            if !addrs.is_empty() && ts.elapsed() < DNS_CACHE_TTL {
-                let idx = DNS_RR.fetch_add(1, Ordering::Relaxed) % addrs.len();
-                return Ok(addrs[idx]);
-            }
-        }
-    }
-    // Coalesce concurrent cold lookups so only 1 OS DNS lookup runs per host
-    let _single = DNS_RESOLVE_LOCK.get_or_init(|| AsyncMutex::new(())).lock().await;
-    if let Ok(guard) = dns_cache().read() {
-        if let Some((addrs, ts)) = guard.get(&key) {
-            if !addrs.is_empty() && ts.elapsed() < DNS_CACHE_TTL {
-                let idx = DNS_RR.fetch_add(1, Ordering::Relaxed) % addrs.len();
-                return Ok(addrs[idx]);
-            }
-        }
-    }
-    let resolved: Vec<SocketAddr> = lookup_host((host, port)).await?.collect();
-    if resolved.is_empty() {
-        return Err(io::Error::new(io::ErrorKind::AddrNotAvailable, "DNS returned no addresses"));
-    }
-    // Prefer IPv4 records first for Windows ISP/SOCKS5 stability
-    let mut ipv4: Vec<SocketAddr> = resolved.iter().copied().filter(|a| a.is_ipv4()).collect();
-    let addrs = if !ipv4.is_empty() { ipv4.shrink_to_fit(); ipv4 } else { resolved };
-    let pick = addrs[DNS_RR.fetch_add(1, Ordering::Relaxed) % addrs.len()];
-    if let Ok(mut guard) = dns_cache().write() {
-        if guard.len() > 128 {
-            guard.clear();
-        }
-        guard.insert(key, (addrs, Instant::now()));
-    }
-    Ok(pick)
-}
-
-#[cfg(test)]
-pub fn cached_dns_entry_count() -> usize {
-    dns_cache().read().map(|g| g.len()).unwrap_or(0)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -239,20 +187,25 @@ pub async fn connect_tcp(
                 let addr = resolve_cached(target_host, target_port).await?;
                 let s = TcpStream::connect(addr).await?;
                 let _ = s.set_nodelay(true);
+                let _ = apply_tcp_keepalive(&s);
                 Ok(s)
             }
             ProxyKind::Socks5 => {
                 let addr = resolve_cached(proxy.host.as_str(), proxy.port).await?;
                 let mut s = TcpStream::connect(addr).await?;
                 let _ = s.set_nodelay(true);
-                socks5_handshake(&mut s, proxy, target_host, target_port).await?;
+                let _ = apply_tcp_keepalive(&s);
+                let resolved_target = resolve_target_for_proxy_async(target_host, target_port).await;
+                socks5_handshake(&mut s, proxy, &resolved_target, target_port).await?;
                 Ok(s)
             }
             ProxyKind::Http => {
                 let addr = resolve_cached(proxy.host.as_str(), proxy.port).await?;
                 let mut s = TcpStream::connect(addr).await?;
                 let _ = s.set_nodelay(true);
-                http_connect_handshake(&mut s, proxy, target_host, target_port).await?;
+                let _ = apply_tcp_keepalive(&s);
+                let resolved_target = resolve_target_for_proxy_async(target_host, target_port).await;
+                http_connect_handshake(&mut s, proxy, &resolved_target, target_port).await?;
                 Ok(s)
             }
         }
@@ -299,14 +252,24 @@ async fn socks5_handshake(
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("SOCKS5 unsupported method {}", resp[1])));
     }
 
-    let hb = target_host.as_bytes();
-    if hb.len() > 255 {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "target host too long"));
-    }
-    let mut req = Vec::with_capacity(7 + hb.len());
-    req.extend_from_slice(&[0x05, 0x01, 0x00, 0x03, hb.len() as u8]);
-    req.extend_from_slice(hb);
-    req.extend_from_slice(&target_port.to_be_bytes());
+    let mut req = if let Ok(v4) = target_host.parse::<Ipv4Addr>() {
+        let mut r = Vec::with_capacity(10);
+        r.extend_from_slice(&[0x05, 0x01, 0x00, 0x01]);
+        r.extend_from_slice(&v4.octets());
+        r.extend_from_slice(&target_port.to_be_bytes());
+        r
+    } else {
+        let hb = target_host.as_bytes();
+        if hb.len() > 255 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "target host too long"));
+        }
+        let mut r = Vec::with_capacity(7 + hb.len());
+        r.extend_from_slice(&[0x05, 0x01, 0x00, 0x03, hb.len() as u8]);
+        r.extend_from_slice(hb);
+        r.extend_from_slice(&target_port.to_be_bytes());
+        r
+    };
+    let _ = &mut req;
     s.write_all(&req).await?;
 
     let mut hdr = [0u8; 4];

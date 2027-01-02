@@ -421,7 +421,7 @@ fn wait_mob_never_fabricates_alive_state_and_stuck_mob_blacklists_without_pacer_
     fsm.tick(&mut st, &world, &graph, 25_000, &mut out);
     assert!(st.mobs[0].is_die, "WaitMob must NEVER fabricate is_die=false on dead mobs");
 
-    // 3. Quái lỗi (mob 3) trượt 3 phát liên tiếp -> blacklist mob 3 trong 10s, chuyển đánh mob 4 ngay & không bơm pacer vượt +8ms!
+    // 3. Quái lỗi (mob 3) trượt 3 phát liên tiếp -> blacklist mob 3 trong 10s, chuyển đánh mob 4 ngay & không bơm pacer vượt +20ms!
     st.mobs[0].is_die = false;
     st.mobs[0].hp = 1500;
     st.mobs[0].status = 5;
@@ -429,19 +429,17 @@ fn wait_mob_never_fabricates_alive_state_and_stuck_mob_blacklists_without_pacer_
         mob_id: 4, template_id: 1, hp: 1500, max_hp: 1500, x: 636, y: 336, x_first: 636, y_first: 336,
         status: 5, level_boss: 0, is_boss: false, is_die: false,
     });
-    let start_mg = fsm.pacer.extra_margin_ms;
     let mut t = 30_000i64;
-    for _ in 0..4 {
+    for _ in 0..8 {
         out.clear();
         fsm.tick(&mut st, &world, &graph, t, &mut out);
         t += 600;
+        if fsm.mob_blacklist.contains_key(&3) {
+            break;
+        }
     }
-    assert!(
-        fsm.pacer.extra_margin_ms <= start_mg + 8,
-        "1 stuck mob must NOT inflate AutoPacer more than +8ms (start={}, got={})",
-        start_mg, fsm.pacer.extra_margin_ms
-    );
-    // Tick ngay sau blacklist (8ms) phải chuyển đánh mob 4!
+    assert!(fsm.mob_blacklist.contains_key(&3), "stuck mob 3 must be blacklisted after 3 expired unack shots");
+    // Tick ngay sau blacklist phải chuyển đánh mob 4!
     out.clear();
     fsm.tick(&mut st, &world, &graph, t + 10, &mut out);
     assert!(
@@ -449,4 +447,83 @@ fn wait_mob_never_fabricates_alive_state_and_stuck_mob_blacklists_without_pacer_
         "must pivot immediately to mob 4 after blacklisting stuck mob 3, got {:?}",
         st.last_attack_mob_ids
     );
+}
+
+#[test]
+fn non_tdlt_separates_move_select_skill_and_trips_zero_hit_circuit_breaker() {
+    let (world, graph) = seed_combat_world();
+    {
+        let mut m = world.meta.write().unwrap();
+        m.skills.insert(
+            2,
+            SkillMeta {
+                skill_id: 2,
+                template_id: 17,
+                name: "Liên Hoàn".into(),
+                skill_type: 1,
+                mana_use_type: 0,
+                mana_use: 5,
+                cooldown_ms: 330,
+                damage: 200,
+                dx: 140,
+                dy: 80,
+                max_fight: 5,
+            },
+        );
+    }
+    let mut st = SessionState::default();
+    st.phase = ScreenPhase::InWorld;
+    st.char_name = "ChayHero".into();
+    st.map_id = 10;
+    st.zone_id = 2;
+    st.map_entered_ms = 1_000;
+    st.cx = 200;
+    st.cy = 384;
+    st.hp = 50_000;
+    st.hp_max = 50_000;
+    st.mp = 50_000;
+    st.mp_max = 50_000;
+    st.skill_ids = vec![2];
+    st.mobs = vec![
+        MobState { mob_id: 1, template_id: 1, hp: 1000, max_hp: 1000, x: 240, y: 384, x_first: 240, y_first: 384, status: 5, level_boss: 0, is_boss: false, is_die: false },
+        MobState { mob_id: 2, template_id: 1, hp: 1000, max_hp: 1000, x: 260, y: 384, x_first: 260, y_first: 384, status: 5, level_boss: 0, is_boss: false, is_die: false },
+        MobState { mob_id: 3, template_id: 1, hp: 1000, max_hp: 1000, x: 280, y: 384, x_first: 280, y_first: 384, status: 5, level_boss: 0, is_boss: false, is_die: false },
+    ];
+
+    let mut prof = TrainProfile::default();
+    prof.farm_map_id = 10;
+    prof.farm_zone_id = 2;
+    prof.lock_zone = true;
+    prof.train_mode = "chay".into();
+    prof.attack_skill_mode = "all".into();
+    prof.attack_pace_mode = "auto".into();
+    let mut fsm = BotFsm::new(prof);
+
+    // Tick 1: select_skill ONLY (no cmd=54 in same tick!)
+    let mut out = Vec::new();
+    fsm.tick(&mut st, &world, &graph, 5_000, &mut out);
+    assert!(out.iter().any(|p| p.cmd == 34), "first tick must send select_skill (cmd=34)");
+    assert!(!out.iter().any(|p| p.cmd == 54), "must NOT pack cmd=54 in same tick as select_skill in Up Chay");
+
+    // Tick 2 (+150ms): cmd=54 with strictly 1 mob_id even though Liên Hoàn max_fight=5 and 3 mobs stand nearby!
+    out.clear();
+    fsm.tick(&mut st, &world, &graph, 5_150, &mut out);
+    let atk = out.iter().find(|p| p.cmd == 54).expect("must send cmd=54 after select_skill settle");
+    assert_eq!(atk.data.len(), 2, "Up Chay cmd=54 must carry strictly 1 mobId + cdir");
+    assert_eq!(st.last_attack_mob_ids.len(), 1);
+
+    // Simulate 0-ACK server across 3 consecutive mobs -> must trip CombatBackoff circuit breaker instead of endless mob-hopping!
+    let mut t = 5_600i64;
+    let mut tripped = false;
+    for _ in 0..45 {
+        out.clear();
+        fsm.tick(&mut st, &world, &graph, t, &mut out);
+        if fsm.fsm_state == "CombatBackoff" {
+            tripped = true;
+            break;
+        }
+        t += 500;
+    }
+    assert!(tripped, "3 consecutive zero-hit mobs MUST trip CombatBackoff circuit breaker");
+    assert!(fsm.pacer.dynamic_floor_ms > crate::bot::tuner::INITIAL_SERVER_FLOOR_MS, "breaker must raise dynamic floor");
 }

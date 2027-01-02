@@ -1,9 +1,11 @@
-﻿# Hướng Dẫn Sử Dụng Nhanh — Tool Up Vàng & Up Sức Mạnh Pro v2.6.2-beta (Pure Rust 30 FPS · 0ms Ẩn⇄Hiện)
+﻿# Hướng Dẫn Sử Dụng Nhanh — Tool Up Vàng & Up Sức Mạnh Pro v2.6.3 (Pure Rust 30 FPS · 0ms Ẩn⇄Hiện · Có `update.exe`)
 
-## 1. Giải Nén & Khởi Chạy (Hỗ Trợ Win Server 2012 R2 / Win 10 / Win 11 — 0 .NET)
-1. Chuột phải vào file `ModX_HTeam_AutoUpSMPro_v262_Beta.zip` → chọn **Extract All (Giải nén)** ra thư mục riêng (vd `C:\ModX_UpVangUpSM\`) — không chạy trực tiếp trong WinRAR.
-2. Mở `ModX_HTeam_AutoUpSMPro.exe` (không cần cài .NET Runtime).
-3. Web QLTK sẽ tự mở tại `http://127.0.0.1:20309` (thu gọn xuống khay hệ thống khi đóng tab trình duyệt, dàn acc vẫn treo bình thường).
+## 1. Giải Nén, Khởi Chạy & Cập Nhật 1 Chạm (Hỗ Trợ Win Server 2012 R2 / Win 10 / Win 11 — 0 .NET)
+1. Chuột phải vào file `ModX_HTeam_AutoUpSMPro_v263_Win2012_PureRust.zip` → chọn **Extract All (Giải nén)** ra thư mục riêng (vd `C:\ModX_UpVangUpSM\`) — không chạy trực tiếp trong WinRAR.
+2. Mở `ModX_HTeam_AutoUpSMPro.exe` (không cần cài .NET Runtime — chạy thẳng VPS Windows Server 2012 / 2012 R2 tới Win 11).
+3. Web QLTK sẽ tự mở tại `http://127.0.0.1:20309` (trên VPS Win 2012 nên mở bằng Chrome/Edge/Firefox; thu gọn xuống khay hệ thống khi đóng tab trình duyệt, dàn acc vẫn treo bình thường).
+4. **Cập nhật phiên bản mới (`update.exe`):** bấm nút **⬆ Cập nhật** ngay trên thanh công cụ Web QLTK (hoặc bấm đúp `update.exe` trong thư mục tool) để tự tải bản mới nhất, cập nhật cả QLTK + client Rust và **giữ nguyên 100% thư mục `data/`** (không mất danh sách tài khoản, proxy, cài đặt).
+5. **Nâng cấp v2.6.3:** Vá triệt để lỗi đánh thường (**Up Chay không TĐLT**): gửi đúng 1 mục tiêu `cmd 54`, tách nhịp di chuyển (`96px/160ms`) và đổi chiêu khỏi đòn đánh, nâng sàn hồi chiêu AIMD (`415–560ms` + 16-slot FIFO + khóa tường 60s), bổ sung cầu dao chống vòng lặp bay không đánh gây khóa 30p/60p và Fresh DNS UDP:53 (`1.1.1.1`/`8.8.8.8`) chống kẹt đổi IP server TeaMobi.
 
 ## 2. Thêm Tài Khoản, Rải Map Nhanh & Chuyển Nóng Hiện ⇄ Ẩn Tab
 - Tab **Tài Khoản** → bấm **+ Thêm Acc** hoặc **📥 Nhập Nhiều** (`user|pass|sv1` hoặc `user|pass|sv1|khu|mapId`, hỗ trợ đủ 21 server TeaMobi + nút **🌐 Server** thêm server riêng).
@@ -18,7 +20,7 @@
   - **🏆 KS Vàng theo `% HP` quái**: mặc định `0%` (tắt — đánh toàn tốc bình thường). Nếu up bãi đông hay bị ks vàng, chỉnh `50%` (hoặc `30%–70%`) → khi **có đối thủ thật trong khu đang đánh quái**, tool tự động bỏ qua quái còn dưới `% HP` đó và chốt ưu tiên con đầy máu nhất để ăn trọn vàng; khi đối thủ rời khu lập tức tắt KS về toàn tốc.
   - **Loại quái tàn sát**: chọn **Cả 2 (Quái Đất + Quái Bay)**, **Chỉ Quái Dưới Đất**, hoặc **Chỉ Quái Bay**.
   - **Chế độ đánh**: **TĐLT** (blink 0 hoạt ảnh tàn sát cả khu + tự mua TĐLT tại Santa) hoặc **Up Chay** (lướt cụm quái mượt không cần TĐLT).
-  - **Nhịp đánh**: khuyên dùng **Auto (AIMD tự dò sát trần server)** cho cả 3 hành tinh; hoặc chọn **Chuẩn Mod PC** (`≥415ms`) / **Turbo** (`≥390ms`).
+  - **Nhịp đánh**: khuyên dùng **Auto (AIMD tự dò sát trần server ≥415ms)** cho cả 3 hành tinh; hoặc chọn **Chuẩn Mod PC** (`≥415ms`) / **Turbo** (`≥415ms`).
   - **Combo 27 Skill 3 Hành Tinh**: tick chiêu muốn dùng (acc **Namek** có học `#7 Trị thương` đã có sẵn cơ chế ẩn tự buff hồi HP/KI bất tử không cần tick!).
   - **Goback tọa độ**: bật **Goback** và bấm nút **📍** tại tab Tài Khoản khi acc đứng đúng bãi đẹp để khóa `(Map, Khu, X, Y)`.
 - Bấm **💾 Lưu & Đồng Bộ Ngay** — toàn bộ acc đang treo nhận cấu hình tức thì không cần tắt game.

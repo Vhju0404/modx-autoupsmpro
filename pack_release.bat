@@ -2,8 +2,8 @@
 setlocal
 cd /d "%~dp0"
 
-set "STAGE=release\ModX_HTeam_AutoUpSMPro_v262_Beta"
-set "ZIP=release\ModX_HTeam_AutoUpSMPro_v262_Beta.zip"
+set "STAGE=release\ModX_HTeam_AutoUpSMPro_v263_Win2012_PureRust"
+set "ZIP=release\ModX_HTeam_AutoUpSMPro_v263_Win2012_PureRust.zip"
 
 if exist "%STAGE%" rmdir /s /q "%STAGE%"
 if exist "%ZIP%" del /f /q "%ZIP%"
@@ -11,6 +11,7 @@ mkdir "%STAGE%\game" >nul 2>&1
 mkdir "%STAGE%\build" >nul 2>&1
 
 copy /y ModX_HTeam_AutoUpSMPro.exe "%STAGE%\" >nul
+copy /y update.exe "%STAGE%\" >nul
 if exist HDSD.txt copy /y HDSD.txt "%STAGE%\" >nul
 if exist HDSD.md copy /y HDSD.md "%STAGE%\" >nul
 if exist README.md copy /y README.md "%STAGE%\" >nul

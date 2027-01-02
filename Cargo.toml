@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "swarm-rs",
     "client-rs",
+    "updater-rs",
 ]
 
 [profile.release]

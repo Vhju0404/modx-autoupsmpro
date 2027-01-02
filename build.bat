@@ -20,7 +20,7 @@ echo === [1/5] Rust 1.77.2 Workspace Unit Tests ===
 cargo +1.77.2 test --workspace --config "%RF_CFG%"
 if errorlevel 1 exit /b 1
 
-echo === [2/5] Build Pure Rust Client + Swarm (Win Server 2012 R2 - Win 11) ===
+echo === [2/5] Build Pure Rust Client + Swarm + Updater (Win Server 2012 R2 - Win 11) ===
 cargo +1.77.2 build --release --workspace --config "%RF_CFG%"
 if errorlevel 1 exit /b 1
 
@@ -28,6 +28,8 @@ if not exist "game" mkdir "game"
 copy /Y "target\release\nro-swarm.exe" "game\nro-swarm.exe" >nul
 if errorlevel 1 exit /b 1
 copy /Y "target\release\nro-client.exe" "game\nro-client.exe" >nul
+if errorlevel 1 exit /b 1
+copy /Y "target\release\update.exe" "update.exe" >nul
 if errorlevel 1 exit /b 1
 if exist "game\NroClient250.exe" del /f /q "game\NroClient250.exe" >nul
 
@@ -39,7 +41,7 @@ if errorlevel 1 exit /b 1
 if errorlevel 1 exit /b 1
 
 echo === [4/5] Win Server 2012 R2 PE ABI Audit ===
-for %%E in ("ModX_HTeam_AutoUpSMPro.exe" "game\nro-swarm.exe" "game\nro-client.exe") do (
+for %%E in ("ModX_HTeam_AutoUpSMPro.exe" "update.exe" "game\nro-swarm.exe" "game\nro-client.exe") do (
     echo   Checking %%~E ...
     objdump -p %%E | findstr /I /C:"api-ms-win-" /C:"ProcessPrng" /C:"bcryptprimitives" /C:"WaitOnAddress" /C:"GetTempPath2W" /C:"SetThreadDescription" >nul
     if not errorlevel 1 (
@@ -55,7 +57,9 @@ for %%E in ("ModX_HTeam_AutoUpSMPro.exe" "game\nro-swarm.exe" "game\nro-client.e
     echo   [OK] %%~E Win2012R2 clean
 )
 
-echo === [5/5] Pure Rust Client + Swarm Offline Self-Test + Win32 DIB Smoke Test ===
+echo === [5/5] Pure Rust Client + Swarm + Updater Offline Self-Test + Win32 DIB Smoke Test ===
+"update.exe" --selftest
+if errorlevel 1 exit /b 1
 "game\nro-swarm.exe" --selftest
 if errorlevel 1 exit /b 1
 "game\nro-client.exe" --selftest --width 380 --height 240

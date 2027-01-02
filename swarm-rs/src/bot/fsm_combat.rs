@@ -3,8 +3,10 @@ use std::sync::Arc;
 use super::BotFsm;
 use crate::bot::combat::{
     compute_cluster_stand_x, effective_skill_range, fire_fast_attack, is_fly_mob, mob_anchor,
-    pick_attack_skill, select_combat_target, step_move_bounded, step_tdlt_blink,
+    pick_attack_skill, select_combat_target, step_move_bounded, step_move_bounded_ex,
+    step_tdlt_blink,
 };
+use crate::bot::stats_combat::ShotOutcome;
 use crate::proto::codec::Packet;
 use crate::proto::tx;
 use crate::state::SessionState;
@@ -117,6 +119,40 @@ impl BotFsm {
         now_ms: i64,
         out_pkts: &mut Vec<Packet>,
     ) {
+        let is_auto = self.profile.attack_pace_mode.eq_ignore_ascii_case("auto");
+        let in_warmup = now_ms - st.map_entered_ms < 2000;
+        let recent_rp = st.last_reset_point_ms > 0 && now_ms - st.last_reset_point_ms < 1500;
+        let synced = self.pacer.sync_confirmations(
+            now_ms,
+            st.hit_confirm_count,
+            st.last_hit_confirm_ms,
+            &st.mobs,
+            is_auto,
+            in_warmup || recent_rp,
+        );
+        for oc in synced {
+            st.analytics.on_shot_settled(oc, now_ms);
+            match oc {
+                ShotOutcome::Confirmed => {
+                    self.same_mob_miss_count = 0;
+                    self.consecutive_zero_hit_mobs = 0;
+                }
+                ShotOutcome::Unack => {
+                    if self.last_target_mob_id.is_some() {
+                        self.same_mob_miss_count = self.same_mob_miss_count.saturating_add(1);
+                    }
+                }
+                ShotOutcome::Corpse => {}
+            }
+        }
+
+        // Cầu dao chống vòng lặp "bay qua quái đứng tý rồi bay sang con khác không ra đòn" -> khóa 30p/60p
+        if self.combat_backoff_until_ms > 0 && now_ms < self.combat_backoff_until_ms {
+            step_air_hover_keep(st, &mut self.air_hover, now_ms, out_pkts);
+            self.set_status("CombatBackoff", "Tạm nghỉ chống kẹt (0 dame)");
+            return;
+        }
+
         if mobs_snap.is_empty() {
             if let Some(oc) = self.pacer.clear_pending_preserve_confirmed(st.last_hit_confirm_ms) {
                 st.analytics.on_shot_settled(oc, now_ms);
@@ -226,27 +262,36 @@ impl BotFsm {
             && (is_fly || (st.cx - live_x).abs() > 24 || (st.cy - live_y).abs() > 24);
         let release_stand_still = tdlt_stand_still_cfg
             && ((is_fly && (dist_anchor_x > rx || dist_anchor_y > eff_ry))
-                || (same_mob && self.same_mob_miss_count >= 3));
+                || (same_mob
+                    && self.same_mob_miss_count >= 2
+                    && (dist_anchor_x > rx || dist_anchor_y > eff_ry)));
         let tdlt_stand_still = tdlt_stand_still_cfg && !release_stand_still;
         if same_mob && self.same_mob_miss_count >= 3 {
-            // Quái trượt 3 phát liên tiếp không có ACK -> tạm né 10s để chuyển sang quái khác & không cho 1 con lỗi bơm cd lên 640ms.
+            // Quái trượt 3 phát liên tiếp không có ACK -> tạm né 10s, KHÔNG xóa bộ học AIMD!
             self.mob_blacklist.insert(primary.mob_id, now_ms + 10_000);
-            if let Some(oc) = self.pacer.clear_pending_preserve_confirmed(st.last_hit_confirm_ms) {
-                st.analytics.on_shot_settled(oc, now_ms);
-            }
-            self.pacer.reset_miss_streak();
+            self.consecutive_zero_hit_mobs = self.consecutive_zero_hit_mobs.saturating_add(1);
             self.same_mob_miss_count = 0;
             self.last_target_mob_id = None;
+            if self.consecutive_zero_hit_mobs >= 3 {
+                // 3 quái liên tiếp không có 1 hit ACK nào -> ngắt ngay vòng lặp bay quanh map!
+                self.combat_backoff_until_ms = now_ms + 3_500;
+                self.consecutive_zero_hit_mobs = 0;
+                self.mob_blacklist.clear();
+                self.pacer.on_zero_hit_breaker(now_ms);
+                if !self.profile.lock_zone
+                    && !is_offline_map(st.map_id)
+                    && (self.last_zone_switch_ms == 0 || now_ms - self.last_zone_switch_ms >= 12_000)
+                {
+                    self.request_switch_zone(None, &[], st, now_ms, out_pkts);
+                }
+                self.set_status("CombatBackoff", "Tạm nghỉ 3.5s (0 dame 3 quái liên tiếp)");
+                return;
+            }
             return;
         }
 
-        let is_auto = self.profile.attack_pace_mode.eq_ignore_ascii_case("auto");
-        let min_gap = if is_auto || self.profile.attack_pace_mode.eq_ignore_ascii_case("turbo") { 180 } else { 240 };
-
         if !tdlt_stand_still {
             if force_snap_center || dist_anchor_x > pick_rx || dist_anchor_y > pick_ry {
-                // Pre-blink ngay trong lúc hồi chiêu tới đúng tâm (x_first, y_first) để gói char_move ổn định trước đòn đánh
-                // (tránh dồn char_move + attack chung 1ms và giữ tâm đều cho cả 2 phía đi tuần của quái bay; chỉ đổi ±20px khi resync sau miss).
                 let target_x = if force_snap_center { live_x } else { anchor_x };
                 let target_y = if force_snap_center { live_y } else { anchor_y };
                 let map_w = st.map_grid.as_ref().map(|g| g.pxw()).unwrap_or(2000);
@@ -267,12 +312,11 @@ impl BotFsm {
                 let moved = if tdlt_blink || release_stand_still {
                     step_tdlt_blink(st, &mut self.last_move_ms, stand_x, stand_y, snap_floor, now_ms, out_pkts)
                 } else {
-                    step_move_bounded(st, &mut self.last_move_ms, stand_x, stand_y, 108, snap_floor, now_ms, out_pkts)
+                    // Luật 17: Up Chay (không TĐLT) đi bước an toàn <=96px mỗi 160ms, cấm bay 108px/95ms!
+                    step_move_bounded_ex(st, &mut self.last_move_ms, stand_x, stand_y, 96, 160, snap_floor, now_ms, out_pkts)
                 };
-                if !moved || (st.cx - target_x).abs() > rx || (st.cy - target_y).abs() > eff_ry {
-                    if let Some(oc) = self.pacer.clear_pending_preserve_confirmed(st.last_hit_confirm_ms) {
-                        st.analytics.on_shot_settled(oc, now_ms);
-                    }
+                // Up Chay luôn tách char_move và attack_mobs ra 2 tick riêng (cấm nhồi chung 0ms!)
+                if !use_tdlt_mode || !moved || (st.cx - target_x).abs() > rx || (st.cy - target_y).abs() > eff_ry {
                     self.set_status("MoveMob", if tdlt_blink { "Blink tàn sát" } else { "Lướt tới cụm quái" });
                     return;
                 }
@@ -288,48 +332,52 @@ impl BotFsm {
             return;
         };
 
-        if now_ms - self.last_attack_ms < min_gap {
+        let will_switch = st.selected_skill_tpl != skill.template_id as i16;
+        if !use_tdlt_mode && self.last_skill_switch_ms > 0 && now_ms - self.last_skill_switch_ms < 120 {
+            return;
+        }
+        // Luật 17: Up Chay (!tdlt) đổi chiêu chờ đủ sàn server (>=415ms) chống nuốt đòn & kick;
+        // TĐLT giữ nhịp xen chiêu nhanh 180ms (khớp Mod PC) vì server tách hồi chiêu theo từng skill.
+        let min_gap = if !use_tdlt_mode {
+            if will_switch && st.selected_skill_tpl >= 0 {
+                self.pacer.dynamic_floor_ms.max(415)
+            } else {
+                220
+            }
+        } else if is_auto || self.profile.attack_pace_mode.eq_ignore_ascii_case("turbo") {
+            180
+        } else {
+            240
+        };
+        if self.last_attack_ms > 0 && now_ms - self.last_attack_ms < min_gap {
+            return;
+        }
+
+        // Luật 17: Up Chay tách riêng select_skill ra tick trước, chờ server nhận rồi mới bắn cmd 54!
+        if will_switch && !use_tdlt_mode {
+            st.selected_skill_tpl = skill.template_id as i16;
+            self.last_skill_switch_ms = now_ms;
+            out_pkts.push(tx::select_skill(skill.template_id as i16));
             return;
         }
 
         let eff_cd = self.pacer.compute_cooldown_ms(skill.template_id, skill.cooldown_ms, &self.profile.attack_pace_mode);
-        let solo_zone = st.count_other_players() == 0;
-        let in_warmup = now_ms - st.map_entered_ms < 2000;
-        let recent_rp = st.last_reset_point_ms > 0 && now_ms - st.last_reset_point_ms < 1500;
+        fire_fast_attack(st, &skill, primary, &attack_pool, use_tdlt_mode, tdlt_stand_still, now_ms, out_pkts);
         let stuck_same_mob = same_mob && self.same_mob_miss_count >= 2;
-        let prev_confirmed = self.pacer.confirmed_hits;
-        let prev_missed = self.pacer.missed_hits;
-        let prev_targets_dead = crate::bot::tuner::are_all_targets_dead(&st.mobs, &st.last_attack_mob_ids);
-        if let Some(oc) = self.pacer.on_attack_sent(
+        if let Some(oc) = self.pacer.record_attack_queued(
             now_ms,
-            st.last_hit_confirm_ms,
+            skill.cooldown_ms,
             eff_cd,
+            st.last_attack_mob_ids.clone(),
+            &st.mobs,
             is_auto,
-            solo_zone,
             in_warmup || recent_rp || stuck_same_mob,
-            prev_targets_dead,
         ) {
             st.analytics.on_shot_settled(oc, now_ms);
         }
-        if same_mob && self.last_attack_ms > 0 {
-            if self.pacer.confirmed_hits > prev_confirmed {
-                self.same_mob_miss_count = 0;
-            } else if self.pacer.missed_hits > prev_missed {
-                self.same_mob_miss_count = self.same_mob_miss_count.saturating_add(1);
-                if self.same_mob_miss_count >= 3 {
-                    // Quái trượt 3 phát liên tiếp không ACK -> tạm né 10s & giữ nguyên skill ready để 8ms sau chuyển đánh con khác ngay!
-                    self.mob_blacklist.insert(primary.mob_id, now_ms + 10_000);
-                    self.pacer.clear_pending();
-                    self.pacer.reset_miss_streak();
-                    self.same_mob_miss_count = 0;
-                    self.last_target_mob_id = None;
-                    return;
-                }
-            }
-        } else {
+        if !same_mob {
             self.same_mob_miss_count = 0;
         }
-        fire_fast_attack(st, &skill, primary, &attack_pool, tdlt_stand_still, now_ms, out_pkts);
         self.last_target_mob_id = Some(primary.mob_id);
         self.last_attack_ms = now_ms;
         let tag = if tdlt_blink { "TĐLT Tàn sát" } else if use_tdlt_mode { "TĐLT Đứng im" } else { "Up Chay" };

@@ -32,7 +32,9 @@ window.API = {
   testCaptcha: (api_key, url) => API.req("/api/captcha/test", "POST", { api_key, url }),
   manualCaptcha: (account_id, answer) => API.req("/api/captcha/manual", "POST", { account_id, answer }),
   testTelegram: (token, chat_id) => API.req("/api/telegram/test", "POST", { token, chat_id }),
-  hotAction: (account_id, action, params = {}) => API.req("/api/action", "POST", { account_id, action, params })
+  hotAction: (account_id, action, params = {}) => API.req("/api/action", "POST", { account_id, action, params }),
+  checkUpdate: (force = false) => API.req(`/api/update/check${force ? "?force=1" : ""}`),
+  applyUpdate: (download_url, version) => API.req("/api/update/apply", "POST", { download_url, version })
 };
 
 window.FMT = {

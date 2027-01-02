@@ -51,6 +51,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Lỗi khởi tạo dữ liệu: %v\n", err)
 		os.Exit(1)
 	}
+	app.SetBaseDir(baseDir)
 	if err := app.Start(); err != nil {
 		fmt.Fprintf(os.Stderr, "Lỗi khởi động Socket Hub: %v\n", err)
 		os.Exit(1)
@@ -92,11 +93,18 @@ func main() {
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 
 	if *noTray {
+		app.SetExitFunc(func() {
+			shutdownOnce()
+			os.Exit(0)
+		})
 		<-sigCh
 		shutdownOnce()
 		return
 	}
 
+	app.SetExitFunc(func() {
+		desktop.RequestTrayQuit()
+	})
 	go func() {
 		<-sigCh
 		desktop.RequestTrayQuit()

@@ -57,10 +57,13 @@ pub struct BotFsm {
     last_maint_report_ms: i64,
     last_anti_afk_ms: i64,
     last_attack_ms: i64,
+    last_skill_switch_ms: i64,
     last_loot_ms: i64,
     last_move_ms: i64,
     last_target_mob_id: Option<u8>,
     same_mob_miss_count: u8,
+    consecutive_zero_hit_mobs: u8,
+    combat_backoff_until_ms: i64,
     mob_blacklist: std::collections::HashMap<u8, i64>,
     air_hover: combat_step::AirHoverState,
     last_observed_power: i64,
@@ -112,10 +115,13 @@ impl BotFsm {
             last_maint_report_ms: 0,
             last_anti_afk_ms: 0,
             last_attack_ms: 0,
+            last_skill_switch_ms: 0,
             last_loot_ms: 0,
             last_move_ms: 0,
             last_target_mob_id: None,
             same_mob_miss_count: 0,
+            consecutive_zero_hit_mobs: 0,
+            combat_backoff_until_ms: 0,
             mob_blacklist: std::collections::HashMap::new(),
             air_hover: combat_step::AirHoverState::default(),
             last_observed_power: 0,
@@ -324,6 +330,9 @@ impl BotFsm {
         self.wait_mob_since_ms = 0;
         self.wrong_zone_since_ms = 0;
         self.same_mob_miss_count = 0;
+        self.consecutive_zero_hit_mobs = 0;
+        self.combat_backoff_until_ms = 0;
+        self.last_skill_switch_ms = 0;
         self.mob_blacklist.clear();
         self.air_hover = combat_step::AirHoverState::default();
         if !matches!(map_id, 21 | 22 | 23) {
@@ -383,6 +392,7 @@ impl BotFsm {
             && now_ms - self.last_attack_ms <= 650
         {
             st.last_hit_confirm_ms = now_ms;
+            st.hit_confirm_count = st.hit_confirm_count.saturating_add(1);
         }
         self.last_observed_power = st.power;
         self.stats.ensure_baseline(now_ms, st.power, st.potential, st.xu, bars);

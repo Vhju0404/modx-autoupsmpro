@@ -206,7 +206,18 @@ pub fn pick_attack_skill(
         return Some(sk);
     }
     if use_id_filter {
-        return None;
+        // Chỉ khóa trả None nếu nhân vật THẬT SỰ đã học ít nhất 1 chiêu trong attack_skill_ids (đang hồi chiêu/thiếu KI).
+        // Nếu người dùng cấu hình nhầm ID hành tinh khác -> fallback về đấm cơ bản để không bao giờ đứng nhìn quái không đánh!
+        let has_any_matching_learned = st.skill_ids.iter().any(|sid| {
+            meta_guard
+                .skills
+                .get(sid)
+                .map(|sk| p.attack_skill_ids.contains(&sk.template_id))
+                .unwrap_or(false)
+        });
+        if has_any_matching_learned {
+            return None;
+        }
     }
     // Fallback về đấm cơ bản
     for sid in &st.skill_ids {
@@ -411,11 +422,18 @@ pub fn compute_cluster_stand_x(primary: &MobState, mobs: &[&MobState], range_x: 
     center
 }
 
+/// Luật 17: Không bật TĐLT chỉ gửi đúng 1 mục tiêu trong cmd 54 (chặn kick "Lỗi đa mục tiêu" & anti-hack).
+pub fn should_allow_aoe_targets(use_tdlt_mode: bool, max_fight: i8) -> bool {
+    use_tdlt_mode && max_fight > 1
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn fire_fast_attack(
     st: &mut SessionState,
     sk: &SkillMeta,
     primary: &MobState,
     valid_mobs: &[&MobState],
+    use_tdlt_mode: bool,
     tdlt_wide: bool,
     now_ms: i64,
     out_pkts: &mut Vec<Packet>,
@@ -445,7 +463,8 @@ pub fn fire_fast_attack(
         return;
     }
 
-    let max_targets = (sk.max_fight.clamp(1, 8)) as usize;
+    let allow_aoe = should_allow_aoe_targets(use_tdlt_mode, sk.max_fight);
+    let max_targets = if allow_aoe { (sk.max_fight.clamp(1, 8)) as usize } else { 1 };
     let (rx, ry) = effective_skill_range(sk);
     let mut ids = Vec::with_capacity(max_targets);
     ids.push(primary.mob_id);
@@ -459,7 +478,7 @@ pub fn fire_fast_attack(
                 continue;
             }
             let (mx, my) = mob_anchor(m);
-            if !tdlt_wide && ((mx - st.cx).abs() > rx + 8 || (my - st.cy).abs() > ry + 6) {
+            if !tdlt_wide && ((mx - st.cx).abs() > rx || (my - st.cy).abs() > ry) {
                 continue;
             }
             ids.push(m.mob_id);
@@ -469,6 +488,12 @@ pub fn fire_fast_attack(
     out_pkts.push(tx::attack_mobs(&ids, st.cdir));
     st.skill_last_use_ms.insert(sk.skill_id, now_ms);
     st.last_attack_sent_ms = now_ms;
+    for &mid in &ids {
+        st.recent_attacked_mobs.insert(mid, now_ms);
+    }
+    if st.recent_attacked_mobs.len() > 32 {
+        st.recent_attacked_mobs.retain(|_, &mut t| now_ms - t <= 1_500);
+    }
     st.last_attack_mob_ids = ids;
     st.total_hits += 1;
     st.analytics.on_shot_sent(now_ms);
@@ -489,9 +514,9 @@ pub fn try_pick_item(
     let normal_max_dist = if tdlt_active {
         if has_mob_in_range { 180 } else { 10_000 }
     } else {
-        120
+        36
     };
-    let rare_max_dist = if tdlt_active { 10_000 } else { 120 };
+    let rare_max_dist = if tdlt_active { 10_000 } else { 36 };
     let mut best: Option<(i16, i32, bool, bool, String)> = None;
 
     for it in &st.items {
@@ -614,10 +639,25 @@ pub fn step_move_bounded(
     now_ms: i64,
     out_pkts: &mut Vec<Packet>,
 ) -> bool {
+    step_move_bounded_ex(st, last_move_ms, dst_x, dst_y, max_hop, 95, snap_floor, now_ms, out_pkts)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn step_move_bounded_ex(
+    st: &mut SessionState,
+    last_move_ms: &mut i64,
+    dst_x: i16,
+    dst_y: i16,
+    max_hop: i16,
+    min_interval_ms: i64,
+    snap_floor: bool,
+    now_ms: i64,
+    out_pkts: &mut Vec<Packet>,
+) -> bool {
     if is_reset_point_settling(st.last_reset_point_ms, now_ms) {
         return false;
     }
-    if *last_move_ms > 0 && now_ms - *last_move_ms < 95 {
+    if *last_move_ms > 0 && now_ms - *last_move_ms < min_interval_ms.max(60) {
         return false;
     }
     *last_move_ms = now_ms;
@@ -646,133 +686,5 @@ fn parse_slots(raw: &str) -> Vec<usize> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cooldown_matches_mod_pc_safe_and_turbo() {
-        assert_eq!(compute_skill_cooldown_ms(0, 300, "safe_pc"), 415);
-        assert_eq!(compute_skill_cooldown_ms(1, 1000, "safe_pc"), 1200);
-        assert_eq!(compute_skill_cooldown_ms(7, 5000, "safe_pc"), 5500);
-        assert_eq!(compute_skill_cooldown_ms(0, 300, "turbo"), 390);
-    }
-
-    #[test]
-    fn mob_kind_filter_distinguishes_fly_and_ground() {
-        assert!(is_fly_mob_type(4));
-        assert!(is_fly_mob_type(5));
-        assert!(!is_fly_mob_type(1));
-        assert!(matches_mob_kind(4, "fly"));
-        assert!(!matches_mob_kind(1, "fly"));
-        assert!(matches_mob_kind(1, "ground"));
-        assert!(!matches_mob_kind(5, "ground"));
-        assert!(matches_mob_kind(4, "all"));
-        assert!(matches_mob_kind(1, "all"));
-    }
-
-    #[test]
-    fn pick_best_mob_prefers_in_range_then_densest_cluster_for_tdlt() {
-        let mut st = SessionState::default();
-        st.cx = 100;
-        st.cy = 360;
-        let m_far_solo = MobState { mob_id: 1, template_id: 1, hp: 1000, max_hp: 1000, x: 400, y: 360, x_first: 400, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
-        let m_cluster_a = MobState { mob_id: 2, template_id: 1, hp: 1000, max_hp: 1000, x: 900, y: 360, x_first: 900, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
-        let m_cluster_b = MobState { mob_id: 3, template_id: 1, hp: 1000, max_hp: 1000, x: 940, y: 360, x_first: 940, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
-        let m_cluster_c = MobState { mob_id: 4, template_id: 1, hp: 1000, max_hp: 1000, x: 980, y: 360, x_first: 980, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
-        let list = [&m_far_solo, &m_cluster_a, &m_cluster_b, &m_cluster_c];
-        // TĐLT blink -> nhảy thẳng vào cụm 3 con ở 900..980 thay vì con lẻ ở 400
-        let picked = pick_best_mob(&st, &list, 140, 100, true).unwrap();
-        assert!(matches!(picked.mob_id, 2 | 3 | 4));
-        // Nếu có 1 con nằm ngay trong tầm -> ưu tiên dứt điểm luôn không nhảy
-        let m_near = MobState { mob_id: 5, template_id: 1, hp: 500, max_hp: 1000, x: 150, y: 360, x_first: 150, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
-        let list2 = [&m_far_solo, &m_cluster_a, &m_cluster_b, &m_cluster_c, &m_near];
-        let picked2 = pick_best_mob(&st, &list2, 140, 100, true).unwrap();
-        assert_eq!(picked2.mob_id, 5);
-    }
-
-    #[test]
-    fn ks_gold_hp_threshold_and_rival_gating_rules() {
-        assert!(is_mob_above_ks_threshold(1000, 1000, 50));
-        assert!(is_mob_above_ks_threshold(500, 1000, 50)); // == 50% vẫn đánh tiếp
-        assert!(!is_mob_above_ks_threshold(499, 1000, 50)); // < 50% bỏ qua
-        assert!(is_mob_above_ks_threshold(1, 1000, 0)); // 0 = tắt
-
-        let mut st = SessionState::default();
-        st.char_id = 123;
-        st.cx = 100;
-        st.cy = 360;
-        let m_low = MobState { mob_id: 1, template_id: 1, hp: 400, max_hp: 1000, x: 110, y: 360, x_first: 110, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
-        let m_half = MobState { mob_id: 2, template_id: 1, hp: 520, max_hp: 1000, x: 115, y: 360, x_first: 115, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
-        let m_fresh = MobState { mob_id: 3, template_id: 1, hp: 1000, max_hp: 1000, x: 130, y: 360, x_first: 130, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
-        let all = [&m_low, &m_half, &m_fresh];
-
-        // 1. Có đối thủ ĐỨNG NHÌN (rival_attack_until_ms = 0) -> KHÔNG kích KS, vẫn đánh bình thường
-        st.others.push(crate::state::OtherCharState {
-            char_id: 456, clan_id: -1, name: "Rival".into(), gender: 0, type_pk: 0, hp: 10_000, max_hp: 10_000, x: 200, y: 360, is_die: false,
-        });
-        let (p_afk, pool_afk, ks_afk) = select_combat_target(&st, &all, 100, 100, true, 50, 5000).unwrap();
-        assert!(!ks_afk);
-        assert_eq!(pool_afk.len(), 3);
-        assert!(matches!(p_afk.mob_id, 1 | 2)); // normal prefers injured mob in range
-
-        // 2. Đối thủ vừa đánh quái (cmd=54) -> kích KS: bỏ m_low (<50%), ưu tiên m_fresh (100%) trước m_half (52%)
-        assert!(!st.is_rival_attacker(123));
-        assert!(!st.is_rival_attacker(-123));
-        assert!(st.is_rival_attacker(456));
-        assert!(st.is_rival_attacker(-456));
-        st.rival_attack_until_ms = 5000 + RIVAL_ATTACK_WINDOW_MS;
-        let (p_ks, pool_ks, ks_on) = select_combat_target(&st, &all, 100, 100, true, 50, 6000).unwrap();
-        assert!(ks_on);
-        assert_eq!(pool_ks.len(), 2);
-        assert!(!pool_ks.iter().any(|m| m.mob_id == 1));
-        assert_eq!(p_ks.mob_id, 3);
-
-        // 3. Toàn bộ quái đã < 50% -> fallback dứt điểm con ít máu nhất chống đứng chờ
-        let m_low2 = MobState { mob_id: 4, template_id: 1, hp: 200, max_hp: 1000, x: 200, y: 360, x_first: 200, y_first: 360, status: 5, level_boss: 0, is_boss: false, is_die: false };
-        let only_low = [&m_low, &m_low2];
-        let (p_fb, _, ks_fb) = select_combat_target(&st, &only_low, 100, 100, true, 50, 6000).unwrap();
-        assert!(ks_fb);
-        assert_eq!(p_fb.mob_id, 4);
-    }
-
-    #[test]
-    fn step_move_bounded_climbs_multi_tier_m10_ledge_without_y_trap() {
-        use crate::world::shared::MapGrid;
-        // Mô phỏng địa hình 2 tầng như Thung lũng Namếc (M10):
-        // Sàn dưới y = 384 (row 16), bậc trên y = 240 (row 10, cao hơn 144px > max_hop 108px!)
-        let w = 40usize;
-        let h = 20usize;
-        let mut tiles = vec![0i32; w * h];
-        for x in 0..w {
-            tiles[16 * w + x] = 2 | 4096; // T_TOP | T_SOLIDGROUND (y=384)
-            for y in 17..h {
-                tiles[y * w + x] = 4096;
-            }
-        }
-        // Bậc cao ở x = 18..35, row 10 (y=240)
-        for x in 18..35 {
-            tiles[10 * w + x] = 2; // T_TOP one-way ledge
-        }
-        let mut st = SessionState::default();
-        st.map_id = 10;
-        st.cx = 200;
-        st.cy = 384;
-        st.map_grid = Some(Arc::new(MapGrid { tmw: w as u16, tmh: h as u16, maps: vec![0; w * h] }));
-        st.tile_types = tiles;
-
-        let mut last_move = 0i64;
-        let mut out = Vec::new();
-        for step in 0..12 {
-            let now = 1000 + step * 110;
-            step_move_bounded(&mut st, &mut last_move, 600, 240, 108, true, now, &mut out);
-            if (st.cx - 600).abs() <= 48 && (st.cy - 240).abs() <= 48 {
-                break;
-            }
-        }
-        assert!(
-            (st.cx - 600).abs() <= 48 && (st.cy - 240).abs() <= 48,
-            "Up Chay must climb >108px ledge cleanly without Y-trap, ended at ({},{})",
-            st.cx, st.cy
-        );
-    }
-}
+#[path = "combat_tests.rs"]
+mod tests;
